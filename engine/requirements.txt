@@ -1,0 +1,8 @@
+# Pinned on purpose. Transcriptions should not change under a saved study.
+dettato==2.0.1
+transkun==2.0.1
+beat-this==1.1.0
+torch==2.11.0
+torchaudio==2.11.1
+yt-dlp==2026.12.12
+yt-dlp-ejs==0.9.0
