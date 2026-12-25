@@ -50,26 +50,6 @@ const themes = { system: "System", light: "Light", dark: "Dark" }
 const title = (s: string) =>
   s === "xhigh" ? "Extra High" : s[0].toUpperCase() + s.slice(1)
 
-const shortcuts = [
-  ["Show or hide the sidebar", "⌘S"],
-  ["Show or hide the chat", "⌘P"],
-  ["New chat", "⇧⌘N"],
-  ["Show or hide marks", "O"],
-  ["Play or pause", "Space"],
-  ["Play again from the start marker", "↩"],
-  ["Put the start marker at the playhead", "P"],
-  ["Back or forward 2 seconds, ½ with ⇧", "← →"],
-  ["Scrub or select", "R"],
-  ["Start or end the passage at the playhead", "[ ]"],
-  ["Transcribe the passage", "⌘↩"],
-  ["Loop", "L"],
-  ["Click", "M"],
-  ["Change the sound", "S"],
-  ["Slower, faster, full speed", "− = 0"],
-  ["Across, falling, sheet", "⌘1 ⌘2 ⌘3"],
-  ["Command palette", "⌘K"],
-]
-
 export function SettingsWindow() {
   const s = useSettings()
   const engine = useStore((x) => x.engine)
@@ -238,15 +218,6 @@ export function SettingsWindow() {
             ]}
             choose={(id) => set("effort", id === "auto" ? "" : id)}
           />
-        </section>
-        <h2>Keyboard shortcuts</h2>
-        <section>
-          {shortcuts.map(([label, keys]) => (
-            <div className="setting" key={label}>
-              <span>{label}</span>
-              <kbd>{keys}</kbd>
-            </div>
-          ))}
         </section>
       </div>
     </main>

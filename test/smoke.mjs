@@ -487,6 +487,31 @@ try {
   await t.resize(1440, 900)
   step("palette, dark appearance and smallest window")
 
+  // ---- shortcuts, from the button and from the keyboard
+  await page.click('header [aria-label="Keyboard shortcuts"]')
+  await page.waitForSelector(".shortcuts >> text=Play again from the start")
+  await shot("13-shortcuts")
+  await t.resize(940, 620)
+  await page.waitForTimeout(500)
+  assert.ok(
+    await page.evaluate(() => {
+      const e = document.querySelector(".shortcuts-body")
+      return e.scrollWidth <= e.clientWidth
+    }),
+    "every shortcut can be scrolled to"
+  )
+  await shot("14-shortcuts-smallest")
+  await t.resize(1440, 900)
+  await key("Escape")
+  await page.waitForSelector(".shortcuts", { state: "detached" })
+  await page.evaluate(() => document.activeElement?.blur())
+  await key("?")
+  await page.click(".shortcuts >> text=Search all commands")
+  await page.waitForSelector(".command-menu input")
+  assert.equal(await page.locator(".shortcuts").count(), 0)
+  await key("Escape")
+  step("shortcuts card")
+
   // ---- practice was counted, and everything survives a restart
   await page.click("aside >> text=Practice")
   await page.waitForTimeout(400)

@@ -8,12 +8,15 @@ const { homedir, tmpdir } = require("node:os")
 const { join } = require("node:path")
 
 const source = join(__dirname, "engine")
-const search = [
+// SHED_TOOLS lets a test pretend this Mac has nothing installed.
+const search = process.env.SHED_TOOLS?.split(":") ?? [
   "/opt/homebrew/bin",
   "/usr/local/bin",
   join(homedir(), ".local/bin"),
   join(homedir(), ".cargo/bin"),
 ]
+// The packaged app brings its own uv, so a new Mac needs nothing else.
+const bundled = join(__dirname, "bin/uv")
 const find = (name) =>
   search.map((dir) => join(dir, name)).find((path) => existsSync(path))
 
@@ -109,7 +112,7 @@ class Engine {
     return this.installing
   }
   async install(progress) {
-    const uv = find("uv")
+    const uv = existsSync(bundled) ? bundled : find("uv")
     if (!uv)
       throw Error(
         "Shed uses uv to install its models. Run “brew install uv” in Terminal, then try again."

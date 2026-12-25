@@ -8,6 +8,7 @@ import {
   BubbleChatAddIcon,
   Calendar03Icon,
   ChatIcon,
+  CommandIcon,
   DashboardSquare01Icon,
   FileAudioIcon,
   FileMusicIcon,
@@ -24,6 +25,7 @@ import {
   Sun03Icon,
 } from "@hugeicons/core-free-icons"
 import { CommandMenu, type Command } from "./CommandMenu"
+import { Shortcuts } from "./Shortcuts"
 import { Home } from "./Home"
 import { Icon } from "./Icon"
 import { Library } from "./Library"
@@ -114,6 +116,7 @@ function Main() {
   const asks = useStore((s) => s.asks)
   const error = useStore((s) => s.error)
   const [palette, showPalette] = useState(false)
+  const [shortcuts, showShortcuts] = useState(false)
   const [removal, setRemoval] = useState<Removal>()
   const [renaming, setRenaming] = useState<string>()
   const [band, setBand] = useState(false)
@@ -147,7 +150,12 @@ function Main() {
     }
   }
   const command = useEffectEvent((name: string) => {
-    if (document.querySelector("dialog:modal") && name !== "palette") return
+    const free = ["palette", "shortcuts"].includes(name)
+    if (document.querySelector("dialog:modal") && !free) return
+    if (free) {
+      showPalette(name === "palette" && !palette)
+      showShortcuts(name === "shortcuts" && !shortcuts)
+    }
     if (name === "new") go("new")
     if (name === "open") void pick()
     if (name === "sidebar") toggleSidebar()
@@ -155,7 +163,6 @@ function Main() {
     if (name === "library") go("library")
     if (name === "newchat" && !recording)
       say("Open a recording first, then ask about it.")
-    if (name === "palette") showPalette((v) => !v)
     if (name === "across" || name === "falling" || name === "sheet")
       set("view", name)
     if (["midi", "musicxml", "pdf"].includes(name) && !recording)
@@ -169,7 +176,13 @@ function Main() {
     []
   )
   const keys = useEffectEvent((e: KeyboardEvent) => {
-    if (!e.metaKey || document.querySelector("dialog:modal")) return
+    if (document.querySelector("dialog:modal")) return
+    const typing = (e.target as HTMLElement).matches("input, textarea")
+    if (e.key === "?" && !typing) {
+      e.preventDefault()
+      showShortcuts(true)
+    }
+    if (!e.metaKey) return
     if (e.key === "[" || e.key === "]") {
       e.preventDefault()
       travel(e.key === "[" ? -1 : 1)
@@ -355,6 +368,13 @@ function Main() {
       keywords: "theme",
     },
     {
+      label: "Keyboard shortcuts",
+      icon: CommandIcon,
+      shortcut: "?",
+      run: () => showShortcuts(true),
+      keywords: "help keys commands hotkeys",
+    },
+    {
       label: "Settings",
       icon: Settings01Icon,
       shortcut: "⌘,",
@@ -442,6 +462,14 @@ function Main() {
             </div>
           )}
           <div id="window-tools" />
+          <button
+            className="toggle-preview"
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+            onClick={() => showShortcuts(true)}
+          >
+            <Icon icon={CommandIcon} size={17} />
+          </button>
           {recording && (
             <button
               className="toggle-preview"
@@ -702,6 +730,15 @@ function Main() {
             <Icon icon={HeadphonesIcon} size={22} /> Drop to open in Shed
           </span>
         </div>
+      )}
+      {shortcuts && (
+        <Shortcuts
+          close={() => showShortcuts(false)}
+          search={() => {
+            showShortcuts(false)
+            showPalette(true)
+          }}
+        />
       )}
       {palette && (
         <CommandMenu items={commands} close={() => showPalette(false)} />

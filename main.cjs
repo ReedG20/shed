@@ -380,6 +380,13 @@ app.whenReady().then(() => {
           label: "Shed",
           submenu: [
             { role: "about" },
+            {
+              label: "Latest Version on GitHub",
+              click: () =>
+                shell.openExternal(
+                  "https://github.com/ReedG20/shed/releases/latest"
+                ),
+            },
             { type: "separator" },
             { label: "Settings…", accelerator: "Cmd+,", click: openSettings },
             { type: "separator" },
@@ -477,6 +484,16 @@ app.whenReady().then(() => {
           ],
         },
         { role: "windowMenu" },
+        {
+          role: "help",
+          submenu: [
+            {
+              label: "Keyboard Shortcuts",
+              accelerator: "Cmd+/",
+              click: send("shortcuts"),
+            },
+          ],
+        },
       ])
     )
   openWindow()
