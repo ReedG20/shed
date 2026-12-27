@@ -14,7 +14,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { icon } from "./native/icon.mjs"
 
 const root = import.meta.dirname
@@ -139,6 +139,8 @@ try {
       main: "main.cjs",
       dependencies,
       overrides: manifest.overrides,
+      // Local builds have no signature to match, so only releases update.
+      updates: release,
     })
   )
   run(
@@ -171,7 +173,10 @@ try {
     asar: false,
     prune: false,
     appVersion: manifest.version,
-    extendInfo: { LSMinimumSystemVersion: "14.0" },
+    extendInfo: {
+      LSMinimumSystemVersion: "14.0",
+      ElectronSquirrelPreventDowngrades: true,
+    },
     ...(release && {
       osxSign: { identity, continueOnError: false, hardenedRuntime: true },
       osxNotarize: { keychainProfile: profile },
@@ -195,10 +200,31 @@ try {
       ...["--assess", "--type", "open", "--verbose=2"],
       ...["--context", "context:primary-signature", dmg],
     ])
+    // What installed copies download to update themselves. See updates.cjs.
+    const zip = join(out, "Shed-mac-arm64.zip")
+    run("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", built, zip])
+    const { version } = manifest
     await writeFile(
-      join(out, "SHA256SUMS"),
-      sha256(await readFile(dmg)) + "  Shed-mac-arm64.dmg\n"
+      join(out, "updates.json"),
+      JSON.stringify({
+        currentRelease: version,
+        releases: [
+          {
+            version,
+            updateTo: {
+              version,
+              name: version,
+              pub_date: new Date().toISOString(),
+              url: `https://github.com/ReedG20/shed/releases/download/v${version}/Shed-mac-arm64.zip`,
+            },
+          },
+        ],
+      })
     )
+    let sums = ""
+    for (const file of [dmg, zip])
+      sums += sha256(await readFile(file)) + "  " + basename(file) + "\n"
+    await writeFile(join(out, "SHA256SUMS"), sums)
     console.log("\n" + dmg)
   } else {
     run("codesign", ["--force", "--deep", "--sign", "-", built])

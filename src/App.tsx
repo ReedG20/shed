@@ -20,9 +20,11 @@ import {
   Moon02Icon,
   MoreHorizontalIcon,
   MusicNote03Icon,
+  RefreshIcon,
   Search01Icon,
   Settings01Icon,
   Sun03Icon,
+  ViewOffIcon,
 } from "@hugeicons/core-free-icons"
 import { CommandMenu, type Command } from "./CommandMenu"
 import { Shortcuts } from "./Shortcuts"
@@ -115,6 +117,7 @@ function Main() {
   const jobs = useStore((s) => s.jobs)
   const asks = useStore((s) => s.asks)
   const error = useStore((s) => s.error)
+  const update = useStore((s) => s.update)
   const [palette, showPalette] = useState(false)
   const [shortcuts, showShortcuts] = useState(false)
   const [removal, setRemoval] = useState<Removal>()
@@ -343,7 +346,13 @@ function Main() {
             icon: BubbleChatAddIcon,
             shortcut: "⇧⌘N",
             run: () => window.dispatchEvent(new Event("newchat")),
-            keywords: "clear marks overlays start over",
+            keywords: "start over",
+          },
+          {
+            label: "Clear Claude’s marks",
+            icon: ViewOffIcon,
+            run: () => window.dispatchEvent(new Event("clearmarks")),
+            keywords: "remove annotations overlays hide",
           },
         ]
       : []),
@@ -638,6 +647,16 @@ function Main() {
               </div>
             ))}
           </div>
+          {update && (
+            <button
+              className="update"
+              title={`Restart to finish updating to ${update}. It also installs when you quit.`}
+              onClick={() => void window.shed.restart()}
+            >
+              <Icon icon={RefreshIcon} size={16} />
+              <span>Restart to update</span>
+            </button>
+          )}
           <div className="foot">
             <button
               title="Settings (⌘,)"

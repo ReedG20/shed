@@ -15,7 +15,7 @@ Open it and drag Shed to Applications. You need an Apple silicon Mac with macOS
   on your Mac.
 - To ask questions, install [Claude Code](https://claude.com/claude-code) and
   sign in. Shed runs the copy on your Mac. Everything else works without it.
-- Shed does not update itself yet. Look here for new versions.
+- Shed updates itself. Version 0.1.0 does not, so replace it by hand once.
 
 ## Develop
 
@@ -25,17 +25,24 @@ bun run dev          # develop
 bun run package:mac  # build release/Shed.app for this Mac
 ```
 
+`bun run dev` opens Shed on your real library. Leave it open while you practise:
+changes in `src` appear as you save, and changes to the `.cjs` files reopen the
+window on the passage you were working on. Quit the installed Shed first, since
+only one can be open.
+
 You also need [uv](https://docs.astral.sh/uv/), Node.js with its headers, and
 Xcode's command line tools.
 
 To release, raise `version` in `package.json`, commit, and run
 `bun run release:mac`. It signs with your Developer ID, notarizes, and leaves the
-disk image in `release/v<version>`. `SHED_NOTARY_PROFILE` names the credentials
+disk image, and the files installed copies update from, in `release/v<version>`. `SHED_NOTARY_PROFILE` names the credentials
 saved by `xcrun notarytool store-credentials` (default `Shed`). Then publish it:
 
 ```sh
-gh release create v0.1.0 release/v0.1.0/*
+gh release create v0.2.0 release/v0.2.0/*
 ```
+
+Installed copies look for a newer release when they open and every four hours.
 
 ## How it fits together
 
@@ -44,7 +51,8 @@ gh release create v0.1.0 release/v0.1.0/*
 | Windows, menus, IPC                           | `main.cjs`, `preload.cjs`                           |
 | Recordings and YouTube import                 | `library.cjs`                                       |
 | Transkun V2, Dettato 2.0.1, beat tracking     | `engine.cjs`, `engine/engine.py`                    |
-| Claude Code and its drawing tools             | `claude.cjs`                                        |
+| Claude Code and its tools                     | `claude.cjs`                                        |
+| Updates                                       | `updates.cjs`                                       |
 | Hands, theory, notation, MIDI, practice rules | `src/lib`                                           |
 | Playback, sampled piano, MIDI keyboards       | `src/player.ts`, `src/synth.ts`, `src/piano.ts`     |
 | Piano roll, sheet music, waveform             | `src/Roll.tsx`, `src/Sheet.tsx`, `src/Waveform.tsx` |

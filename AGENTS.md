@@ -11,8 +11,10 @@
 - Use Hugeicons for icons. Text characters only for shortcuts.
 - Use native menus for quick choices. Settings stay in their own window.
 - Avoid class names that are Tailwind utilities (`ring`, `fixed`, `table`).
-- Note ids start with `n` (Transkun) or `d` (Dettato). `carry` in
-  `src/lib/ask.ts` moves marks between the two.
-- Claude's tools draw on the music and nothing else. Do not give it files or a shell.
+- Note ids start with `n` (Transkun), `d` (Dettato) or `r` (written by Claude).
+  `carry` in `src/lib/ask.ts` moves marks between takes.
+- Claude's tools draw on the music or write a new version beside the
+  transcription (`rewrite_notes`). They never change the transcription itself.
+  Do not give it files or a shell.
 - Do not commit recordings or transcriptions of them.
 - After a visible change, run `bun run package:mac` and link the app.

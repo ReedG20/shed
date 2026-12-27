@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
+import { createRequire } from "node:module"
 import test from "node:test"
+import { carry } from "../src/lib/ask.ts"
 import { splitHands } from "../src/lib/hands.ts"
 import { writeMidi } from "../src/lib/midi.ts"
 import { classify, dayKey, shiftDay, streak } from "../src/lib/practice.ts"
@@ -300,4 +302,97 @@ test("tells practice from browsing and from an empty room", () => {
     }),
     "idle"
   )
+})
+
+const { rewrite, tools } = createRequire(import.meta.url)("../claude.cjs")
+
+test("rewrites a copy of the notes and leaves the original alone", () => {
+  const notes = [
+    { ...note(1, 1, 48, "L"), id: "n1" },
+    { ...note(1, 1, 52, "L"), id: "n2" },
+    { ...note(1, 1, 72), id: "n3" },
+    { ...note(2, 1, 74), id: "n4" },
+  ]
+  const before = structuredClone(notes)
+  const at = { start: 0, end: 4, next: 7 }
+  const result = rewrite(
+    notes,
+    {
+      clear: [{ start: 1, end: 2, hand: "L" }],
+      change: [
+        { note_id: "n4", pitch: "Eb5" },
+        { note_id: "n3", end: 1.5 },
+      ],
+      add: [{ pitch: "E3", start: 1, end: 2, hand: "L" }],
+    },
+    at
+  )
+  assert.deepEqual(notes, before)
+  assert.deepEqual(
+    result.notes.map((n: Note) => [n.id, n.pitch, n.start, n.end]),
+    [
+      ["r8", 52, 1, 2],
+      ["n3", 72, 1, 1.5],
+      ["r7", 75, 2, 3],
+    ]
+  )
+  assert.equal(result.next, 9)
+  // A mark on the original finds what survived, and drops what did not.
+  const mark = {
+    id: "a1",
+    label: "",
+    tint: "blue" as const,
+    notes: ["n1", "n2", "n3"],
+  }
+  assert.deepEqual(carry(mark, result.notes, notes).notes, ["r8", "n3"])
+
+  assert.match(rewrite(notes, {}, at).error, /changes nothing/)
+  assert.match(
+    rewrite(notes, { remove_note_ids: ["n9"] }, at).error,
+    /no note n9/
+  )
+  const bad = (add: object) =>
+    rewrite(
+      notes,
+      { add: [{ pitch: "C4", start: 1, end: 2, hand: "L", ...add }] },
+      at
+    ).error
+  assert.match(bad({ pitch: "H4" }), /not a note/)
+  assert.match(bad({ start: 9, end: 10 }), /outside/)
+  assert.match(bad({ end: 1 }), /no length/)
+  // Changing a note keeps it, and two changes to it make one note.
+  const both = rewrite(
+    notes,
+    {
+      clear: [{ start: 0, end: 4 }],
+      change: [
+        { note_id: "n3", pitch: "D5" },
+        { note_id: "n3", start: 1.5 },
+      ],
+    },
+    at
+  )
+  assert.deepEqual(
+    both.notes.map((n: Note) => [n.pitch, n.start]),
+    [[74, 1.5]]
+  )
+})
+
+test("marks one moment, and says so when a time is outside", async () => {
+  const sent: { overlay: { range: number[] } }[] = []
+  const server = await tools(
+    { notes: [], start: 10, end: 20, nextVersion: 1, nextNote: 1 },
+    (e: never) => sent.push(e)
+  )
+  const mark = server.instance._registeredTools.mark_range.handler
+  await mark({ label: "Hit", start: 12 }, {})
+  await mark({ label: "Hit", start: 13, end: 13 }, {})
+  assert.deepEqual(
+    sent.map((e) => e.overlay.range),
+    [
+      [12, 12],
+      [13, 13],
+    ]
+  )
+  assert.equal((await mark({ label: "Hit", start: 25 }, {})).isError, true)
 })

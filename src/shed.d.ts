@@ -1,4 +1,4 @@
-import type { PracticeDay, PracticeLog, Recording } from "./lib/types"
+import type { Note, PracticeDay, PracticeLog, Recording } from "./lib/types"
 
 export type MenuItem = {
   label: string
@@ -24,7 +24,11 @@ export type ClaudeStatus = {
 export type AskRequest = {
   id: string
   prompt: string
-  noteIds: string[]
+  /** What Claude sees, and starts a rewrite from. */
+  notes: Note[]
+  /** The next free numbers for a version and for a note Claude adds. */
+  nextVersion: number
+  nextNote: number
   start: number
   end: number
   marks: number
@@ -75,6 +79,9 @@ declare global {
       export(name: string, bytes: Uint8Array): Promise<boolean>
       print(name: string): Promise<boolean>
       openLink(href: string): Promise<void>
+      /** The version waiting to be installed, if any. */
+      update(): Promise<string | null>
+      restart(): Promise<void>
       glass(
         rect: {
           x: number

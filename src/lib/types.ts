@@ -1,5 +1,7 @@
 export type Hand = "L" | "R"
 export type ModelId = "transkun" | "dettato"
+/** A model's reading, or a version Claude rewrote: v1, v2, … */
+export type TakeId = ModelId | `v${number}`
 export type Tint = "blue" | "amber" | "green" | "pink" | "violet"
 
 export type Note = {
@@ -12,7 +14,7 @@ export type Note = {
   hand: Hand
 }
 
-/** One model's reading of a section. */
+/** One model's reading of a section, or a rewrite of one. */
 export type Take = {
   notes: Note[]
   pedals: [number, number][]
@@ -20,6 +22,11 @@ export type Take = {
   downbeats: number[]
   seconds: number
   edited?: boolean
+  /** Set when Claude wrote this. `from` is the transcription it started as. */
+  rewrite?: { title: string; detail?: string; from: ModelId }
+  /** A rewrite can have its own changes. Otherwise the section's are used. */
+  chords?: Chord[]
+  notation?: Notation
 }
 
 export type Overlay = {
@@ -28,7 +35,7 @@ export type Overlay = {
   detail?: string
   tint: Tint
   notes: string[]
-  /** Set for a stretch of time rather than specific notes. */
+  /** A stretch of time rather than specific notes. Equal ends mark one spot. */
   range?: [number, number]
   noteLabels?: Record<string, string>
   links?: { from: string; to: string; label?: string }[]
@@ -75,7 +82,11 @@ export type Message = {
   text: string
   time: number
   /** The transcription this message's marks were drawn on. */
-  model?: ModelId
+  model?: TakeId
+  /** Versions this reply wrote. */
+  versions?: TakeId[]
+  /** Its marks were cleared from the music. Opening one brings them back. */
+  cleared?: boolean
   /** Notes the question was about. */
   about?: string[]
   overlays?: Overlay[]
@@ -110,9 +121,11 @@ export type Section = {
   start: number
   end: number
   created: number
-  model?: ModelId
-  takes: Partial<Record<ModelId, Take>>
+  /** The take on screen. */
+  model?: TakeId
+  takes: Partial<Record<TakeId, Take>>
   chords?: Chord[]
+  chordsHidden?: boolean
   notation?: Notation
   messages: Message[]
   /** Newest first. The open conversation is `messages`. */
@@ -121,6 +134,8 @@ export type Section = {
   /** Fingerprint of the transcription Claude last saw. */
   seen?: string
   bestRate?: number
+  /** Free numbers for versions and their notes. Never reused. */
+  next?: { version: number; note: number }
 }
 
 export type Recording = {

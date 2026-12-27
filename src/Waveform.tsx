@@ -20,14 +20,19 @@ function load(id: string) {
   return peaks
 }
 
-type Drag =
-  | { kind: "scrub"; resume: boolean; moved: boolean }
-  | { kind: "select"; from: number; x: number; moved: boolean }
-  | { kind: "start" | "end"; other: number; moved: boolean }
-  | { kind: "map"; moved: boolean }
+/** `x` is where the pointer went down. */
+type Drag = { x: number; moved: boolean } & (
+  | { kind: "scrub"; resume: boolean }
+  | { kind: "select"; from: number }
+  /** `grab` is how far from the edge itself the handle was picked up. */
+  | { kind: "start" | "end"; other: number; grab: number }
+  | { kind: "map" }
+)
 
 const MAP = 30
 const LANE = 22
+/** Dragging this close to either side scrolls the zoomed wave. */
+const MARGIN = 36
 
 /** The whole recording above, and a zoomed stretch below to choose from. */
 export function Waveform({
@@ -48,6 +53,10 @@ export function Waveform({
   const view = useRef({ start: 0, seconds: 0, follow: true })
   const drag = useRef<Drag | null>(null)
   const draft = useRef<[number, number] | null>(null)
+  const pointer = useRef(0)
+  const scrolled = useRef(0)
+  /** The last range chosen here. The view should not jump to show it. */
+  const chosen = useRef<[number, number] | null>(null)
   const dark = useDark()
   const { duration } = recording
 
@@ -70,8 +79,43 @@ export function Waveform({
     v.start = Math.max(0, Math.min(duration - v.seconds, v.start))
     return v
   }
+  /** Bring whatever is being dragged to the pointer. */
+  const track = () => {
+    const d = drag.current
+    if (!d || d.kind === "map") return
+    const v = clampView()
+    const x = pointer.current - ("grab" in d ? d.grab : 0)
+    const at = v.start + (x / canvas.current!.clientWidth) * v.seconds
+    const time = Math.max(0, Math.min(duration, at))
+    if (d.kind === "scrub") return player.seek(time)
+    if (!d.moved) return
+    const from = d.kind === "select" ? d.from : d.other
+    draft.current = [Math.min(from, time), Math.max(from, time)]
+  }
+  /** Scroll while a drag is held at the side. True while there is more. */
+  const autoscroll = () => {
+    const d = drag.current
+    const now = performance.now()
+    const seconds = Math.min(0.05, (now - scrolled.current) / 1000)
+    scrolled.current = now
+    if (!d?.moved || d.kind === "map") return false
+    const x = pointer.current
+    const right = canvas.current!.clientWidth - MARGIN
+    // Only when heading outward, so a drag can begin beside the edge.
+    const over =
+      x < MARGIN && x < d.x ? x - MARGIN : x > right && x > d.x ? x - right : 0
+    if (!over) return false
+    const v = clampView()
+    const before = v.start
+    const speed = Math.max(-2.5, Math.min(2.5, over / MARGIN))
+    v.start += speed * v.seconds * 0.5 * seconds
+    clampView()
+    track()
+    return v.start !== before || !seconds
+  }
   const redraw = useFrame(() => {
     if (!canvas.current) return
+    const more = autoscroll()
     const { context: c, width, height } = fit(canvas.current)
     const v = clampView()
     const now = player.time
@@ -242,11 +286,12 @@ export function Waveform({
     c.beginPath()
     c.arc(at, detail - 4, 3.5, 0, 7)
     c.fill()
+    return more
   }, canvas)
 
   // Opening a section brings it into the zoomed view with room on each side.
   useEffect(() => {
-    if (!loop) return
+    if (!loop || loop === chosen.current) return
     const v = clampView()
     const length = loop[1] - loop[0]
     if (
@@ -279,6 +324,7 @@ export function Waveform({
         v.start += (by / width) * v.seconds
       }
       clampView()
+      track()
       redraw.current()
     }
     element.addEventListener("wheel", wheel, { passive: false })
@@ -317,6 +363,40 @@ export function Waveform({
     redraw.current()
   }
 
+  const finish = () => {
+    const d = drag.current
+    let range = draft.current
+    drag.current = null
+    draft.current = null
+    if (!d) return
+    const v = clampView()
+    const share = pointer.current / canvas.current!.clientWidth
+    const inside = (t: number) => Math.max(0, Math.min(duration, t))
+    const time = inside(v.start + share * v.seconds)
+    v.follow = true
+    // A handle pushed too far stops at the shortest passage there can be.
+    if (range && range[1] - range[0] < 0.3 && d.kind !== "select" && loop)
+      range =
+        d.kind === "start"
+          ? [Math.max(0, loop[1] - 0.3), loop[1]]
+          : [loop[0], Math.min(duration, loop[0] + 0.3)]
+    if (range && range[1] - range[0] >= 0.29) {
+      chosen.current = range
+      player.setLoop(range)
+    } else if (d.kind === "map") player.cue(inside(share * duration))
+    else if (d.kind === "scrub") {
+      player.cue(time)
+      if (d.resume) void player.play()
+    } else if (!d.moved) {
+      // Clicking away from a selection drops it, but only with the tool
+      // that made it. Scrubbing never loses your passage.
+      const away = loop && (time < loop[0] || time > loop[1])
+      if (d.kind === "select" && away) player.setLoop(null)
+      player.cue(time)
+    }
+    redraw.current()
+  }
+
   return (
     <canvas
       ref={canvas}
@@ -335,15 +415,21 @@ export function Waveform({
         if (e.button) return
         e.currentTarget.setPointerCapture(e.pointerId)
         const p = place(e)
+        const { x } = p
+        pointer.current = x
         if (p.y < MAP) {
-          drag.current = { kind: "map", moved: false }
+          drag.current = { kind: "map", x, moved: false }
           return pan(p.whole)
         }
         const side = edge(p)
         if (side && loop) {
+          const v = view.current
+          const at = loop[side === "start" ? 0 : 1]
           drag.current = {
             kind: side,
             other: side === "start" ? loop[1] : loop[0],
+            grab: x - ((at - v.start) / v.seconds) * p.width,
+            x,
             moved: false,
           }
           return
@@ -355,11 +441,12 @@ export function Waveform({
           if (hit) return onOpen(hit.id)
         }
         if (tool === "select" || e.shiftKey)
-          drag.current = { kind: "select", from: p.time, x: p.x, moved: false }
+          drag.current = { kind: "select", from: p.time, x, moved: false }
         else {
           drag.current = {
             kind: "scrub",
             resume: player.playing,
+            x,
             moved: false,
           }
           player.pause()
@@ -382,46 +469,22 @@ export function Waveform({
                     : "default"
           return
         }
-        if (d.kind === "map") {
-          d.moved = true
-          return pan(p.whole)
-        }
-        if (d.kind === "scrub") {
-          d.moved = true
-          return player.seek(p.time)
-        }
-        if (d.kind === "select") {
-          if (!d.moved && Math.abs(p.x - d.x) < 5) return
-          d.moved = true
-          draft.current = [Math.min(d.from, p.time), Math.max(d.from, p.time)]
-        } else {
-          d.moved = true
-          draft.current = [Math.min(d.other, p.time), Math.max(d.other, p.time)]
-        }
+        // The button came up somewhere we never heard about. Let go.
+        if (!(e.buttons & 1)) return finish()
+        pointer.current = p.x
+        if (!d.moved && Math.abs(p.x - d.x) < (d.kind === "select" ? 5 : 2))
+          return
+        d.moved = true
+        if (d.kind === "map") return pan(p.whole)
+        track()
         redraw.current()
       }}
       onPointerUp={(e) => {
-        const d = drag.current
-        const range = draft.current
-        drag.current = null
-        draft.current = null
-        if (!d) return
-        const p = place(e)
-        view.current.follow = true
-        if (range && range[1] - range[0] >= 0.3) player.setLoop(range)
-        else if (d.kind === "map") player.cue(p.whole)
-        else if (d.kind === "scrub") {
-          player.cue(p.time)
-          if (d.resume) void player.play()
-        } else if (!d.moved) {
-          // Clicking away from a selection drops it, but only with the tool
-          // that made it. Scrubbing never loses your passage.
-          const away = loop && (p.time < loop[0] || p.time > loop[1])
-          if (d.kind === "select" && away) player.setLoop(null)
-          player.cue(p.time)
-        }
-        redraw.current()
+        pointer.current = place(e).x
+        track()
+        finish()
       }}
+      onLostPointerCapture={finish}
       onPointerCancel={() => {
         const d = drag.current
         if (d?.kind === "scrub" && d.resume) void player.play()
