@@ -7,12 +7,14 @@ import type {
   Conversation,
   Message,
   ModelId,
+  Notation,
   Note,
   PracticeLog,
   Recording,
   Section,
   Step,
   Take,
+  TakeId,
 } from "./lib/types"
 import { player } from "./player"
 import { settings } from "./settings"
@@ -56,6 +58,8 @@ type State = {
   models: ClaudeModel[]
   limits?: { session?: number; week?: number }
   practice: PracticeLog
+  /** A downloaded version, waiting for a restart. */
+  update?: string
   error: string
 }
 
@@ -344,6 +348,22 @@ function editMessage(s: Section, id: string, change: (m: Message) => Message) {
     chats: s.chats?.map((c) => ({ ...c, messages: edit(c.messages) })),
   }
 }
+const everyMessage = (s: Section) => [
+  ...s.messages,
+  ...(s.chats ?? []).flatMap((c) => c.messages),
+]
+/** Change how a take is written. A rewrite keeps its own, for itself. */
+export function notate(
+  s: Section,
+  id: TakeId | undefined,
+  change: Notation
+): Section {
+  const take = id && s.takes[id]
+  if (!take) return s
+  if (!take.rewrite) return { ...s, notation: { ...s.notation, ...change } }
+  const own = { ...take, notation: { ...take.notation, ...change } }
+  return { ...s, takes: { ...s.takes, [id]: own } }
+}
 const putAway = (s: Section): Conversation[] => [
   ...(s.messages.length
     ? [
@@ -392,6 +412,30 @@ export function deleteChat(recording: string, section: string) {
   }))
 }
 
+/** Take a reply's marks off the music. The chat keeps them. */
+export function clearMarks(recording: string, section: string) {
+  patchSection(recording, section, (s) => ({
+    ...s,
+    messages: s.messages.map((m) =>
+      m.overlays?.length ? { ...m, cleared: true } : m
+    ),
+  }))
+}
+export function restoreMarks(
+  recording: string,
+  section: string,
+  message: string
+) {
+  if (
+    find(recording)
+      ?.sections.find((s) => s.id === section)
+      ?.messages.some((m) => m.id === message && m.cleared)
+  )
+    patchSection(recording, section, (s) =>
+      editMessage(s, message, (m) => ({ ...m, cleared: undefined }))
+    )
+}
+
 const nextMark = (s: Section) =>
   Math.max(
     0,
@@ -435,7 +479,7 @@ export async function ask(
     loop && (loop[0] > section.start + 0.3 || loop[1] < section.end - 0.3)
       ? loop
       : undefined
-  const seen = fingerprint(section)
+  const before = fingerprint(section)
   const send = (session?: string) =>
     window.shed.ask({
       id,
@@ -446,10 +490,12 @@ export async function ask(
         about,
         loop: inner,
         // Only send the notes again when Claude has not seen this version.
-        music: !session || section.seen !== seen,
+        music: !session || section.seen !== before,
         history: session ? [] : section.messages,
       }),
-      noteIds: take.notes.map((n) => n.id),
+      notes: take.notes,
+      nextVersion: section.next?.version ?? 1,
+      nextNote: section.next?.note ?? 1,
       start: section.start,
       end: section.end,
       marks: nextMark(section),
@@ -469,6 +515,9 @@ export async function ask(
         steps: m.steps?.map((x) => ({ ...x, done: true })),
       }))
       if (!session) return next
+      // Claude just changed what is on screen, so send the notes next time.
+      const wrote = everyMessage(s).some((m) => m.id === id && m.versions)
+      const seen = wrote ? undefined : before
       const mine = (messages: Message[]) => messages.some((m) => m.id === id)
       if (mine(next.messages)) return { ...next, session, seen }
       return {
@@ -500,10 +549,7 @@ function hear(event: ClaudeEvent) {
     return put({ limits: event.limits as State["limits"] })
   // The last events can land just after the answer resolves, so look for the
   // message itself and not for a running question.
-  const has = (s: Section) =>
-    [s.messages, ...(s.chats ?? []).map((c) => c.messages)].some((list) =>
-      list.some((m) => m.id === event.job)
-    )
+  const has = (s: Section) => everyMessage(s).some((m) => m.id === event.job)
   const recording = state.recordings.find((r) => r.sections.some(has))
   const sectionId = recording?.sections.find(has)?.id
   if (!sectionId || !recording) return
@@ -521,6 +567,7 @@ function hear(event: ClaudeEvent) {
     id: string
     label: string
     failed: boolean
+    version: { id: TakeId; title: string; detail?: string; notes: Note[] }
   }
   switch (event.kind) {
     case "text":
@@ -553,15 +600,60 @@ function hear(event: ClaudeEvent) {
         ),
       }))
     case "chords":
-      return patchSection(recording.id, sectionId, (s) => ({
-        ...s,
-        chords: e.chords,
-      }))
+      return patchSection(recording.id, sectionId, (s) => {
+        // Changes for a rewrite must not replace those of the recording.
+        const id = everyMessage(s).find((m) => m.id === event.job)?.model
+        const take = id && s.takes[id]
+        if (!take) return s
+        return {
+          ...s,
+          chordsHidden: undefined,
+          ...(take.rewrite
+            ? { takes: { ...s.takes, [id!]: { ...take, chords: e.chords } } }
+            : { chords: e.chords }),
+        }
+      })
+    case "version":
+      return patchSection(recording.id, sectionId, (s) => {
+        const { id, title, detail, notes } = e.version
+        const asked = everyMessage(s).find((m) => m.id === event.job)
+        const base = asked?.model && s.takes[asked.model]
+        if (!base) return s
+        const from = base.rewrite?.from ?? (asked.model as ModelId)
+        const take: Take = {
+          ...base,
+          notes,
+          edited: undefined,
+          rewrite: { title, detail, from },
+        }
+        return editMessage(
+          {
+            ...s,
+            model: id,
+            takes: { ...s.takes, [id]: take },
+            next: {
+              version: Math.max(s.next?.version ?? 1, Number(id.slice(1)) + 1),
+              note: Math.max(
+                s.next?.note ?? 1,
+                ...notes
+                  .filter((n) => n.id[0] === "r")
+                  .map((n) => Number(n.id.slice(1)) + 1)
+              ),
+            },
+          },
+          event.job,
+          (m) => ({
+            ...m,
+            model: id,
+            versions: [...(m.versions ?? []).filter((v) => v !== id), id],
+          })
+        )
+      })
     case "notation":
-      return patchSection(recording.id, sectionId, (s) => ({
-        ...s,
-        notation: { ...s.notation, ...e.notation },
-      }))
+      return patchSection(recording.id, sectionId, (s) => {
+        const id = everyMessage(s).find((m) => m.id === event.job)?.model
+        return notate(s, id, e.notation!)
+      })
   }
 }
 
@@ -573,6 +665,17 @@ export async function connectClaude() {
 }
 
 // ---------------------------------------------------------------- startup
+
+/** While developing, a reload comes back to the passage being practised. */
+function resume() {
+  try {
+    const place = JSON.parse(localStorage.getItem("place") ?? "")
+    put({ open: place.open })
+    if (find(place.page)) go(place.page)
+  } catch {
+    // Nothing saved yet.
+  }
+}
 
 /** The settings window shares the store but never plays, saves or tracks. */
 export function start(main = true) {
@@ -611,6 +714,7 @@ export function start(main = true) {
                 value: Number(event.value),
               },
       })
+    if (event.type === "update") put({ update: String(event.version) })
     if (event.type === "claude") hear(event as unknown as ClaudeEvent)
   })
   window.shed
@@ -620,8 +724,12 @@ export function start(main = true) {
   void connectClaude().catch(() => {})
   if (!main) return off
   window.shed
+    .update()
+    .then((update) => update && put({ update }))
+    .catch(() => {})
+  window.shed
     .list()
-    .then((recordings) =>
+    .then((recordings) => {
       put({
         loaded: true,
         // An answer cut off by quitting is not still running.
@@ -639,7 +747,8 @@ export function start(main = true) {
             })),
         })),
       })
-    )
+      if (import.meta.env.DEV) resume()
+    })
     .catch(say)
   window.shed
     .practice()
@@ -655,7 +764,12 @@ export function start(main = true) {
     if (section && rate > (section.bestRate ?? 0))
       patchSection(id, open, (s) => ({ ...s, bestRate: rate }))
   }
-  const leave = () => [...unsaved.keys()].forEach(flush)
+  const leave = () => {
+    ;[...unsaved.keys()].forEach(flush)
+    const { open } = state
+    if (import.meta.env.DEV)
+      localStorage.setItem("place", JSON.stringify({ page: page(), open }))
+  }
   window.addEventListener("pagehide", leave)
   return () => {
     off()

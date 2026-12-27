@@ -339,6 +339,30 @@ aside .passage-row > :is(button, .editing-row) {
 .marks-toggle[aria-pressed="true"] {
   color: var(--ink);
 }
+.toolbar .marks-toggle {
+  flex: none;
+}
+/* A long version title gives way before anything else does. */
+.menu-button:has(.take-name) {
+  flex-shrink: 20;
+  min-width: 72px;
+}
+@container (width >= 660px) {
+  .menu-button:has(.take-name) {
+    min-width: 104px;
+  }
+}
+.menu-button.layers {
+  flex: none;
+  padding: 0 6px;
+  margin-left: -4px;
+}
+.take-name {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .menu-button.problem {
   color: light-dark(#b3261e, #ff8a80);
 }
@@ -414,16 +438,27 @@ progress::-webkit-progress-value {
   margin-right: 5px;
   flex: none;
 }
-@container (width < 600px) {
+@container (width < 660px) {
   .toolbar .marks-toggle span,
   .toolbar .menu-button small,
-  .toolbar .menu-button:not(.marks-toggle) > svg:first-child {
+  .toolbar .menu-button:not(.marks-toggle, .layers) > svg:first-child {
     display: none;
   }
 }
-@container (width < 470px) {
+@container (480px <= width < 660px) {
+  .toolbar .menu-button:has(.take-name) + .menu-button {
+    flex: none;
+  }
+}
+@container (width < 560px) {
+  .toolbar {
+    gap: 2px;
+  }
   .toolbar .segments button {
     padding: 0 7px;
+  }
+  .toolbar .menu-button {
+    padding: 0 6px;
   }
   .toolbar .icon-button {
     width: 26px;
@@ -602,6 +637,38 @@ progress::-webkit-progress-value {
 }
 .engraving .note.sounding {
   color: light-dark(#d32f6b, #ff8fbb) !important;
+}
+/* Half and whole notes are hollow, but a click inside one still counts. */
+.engraving .notehead {
+  pointer-events: bounding-box;
+}
+.sheet-playhead {
+  position: absolute;
+  top: 0;
+  left: -1.25px;
+  width: 2.5px;
+  border-radius: 2px;
+  background: light-dark(#d32f6b, #ff8fbb);
+  pointer-events: none;
+  will-change: transform;
+}
+.sheet-playhead::before {
+  content: "";
+  position: absolute;
+  inset: 0 -11px;
+  border-radius: 8px;
+  background: light-dark(#d32f6b, #ff8fbb);
+  opacity: 0.16;
+}
+.sheet-playhead::after {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: -4px;
+  width: 10.5px;
+  height: 10.5px;
+  border-radius: 50%;
+  background: inherit;
 }
 .sheet-marks {
   position: absolute;
@@ -1033,6 +1100,47 @@ progress::-webkit-progress-value {
   text-align: left;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+aside > .update {
+  flex: none;
+  gap: 9px;
+  margin: 6px 0;
+  background: var(--hover);
+}
+.version {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 4px;
+  padding: 9px 9px 9px 13px;
+  border-radius: 13px;
+  background: var(--hover);
+}
+.version > span {
+  flex: 1;
+  min-width: 0;
+}
+.version :is(b, small) {
+  display: block;
+}
+.version b {
+  font-size: 13px;
+  font-weight: 560;
+}
+.messages .version small {
+  width: auto;
+  max-width: none;
+  margin: 1px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.version button {
+  flex: none;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 20px;
+  font-size: 12.5px;
+  background: var(--token);
 }
 .reply .marks {
   list-style: none;

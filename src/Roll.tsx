@@ -30,6 +30,7 @@ export function Roll({
   end,
   grid,
   chords,
+  symbols,
   overlays,
   focus,
   labels,
@@ -48,6 +49,8 @@ export function Roll({
   end: number
   grid: Grid
   chords?: Chord[]
+  /** Write the chords along the top. */
+  symbols: boolean
   overlays: Overlay[]
   focus?: string
   labels: Labels
@@ -86,7 +89,7 @@ export function Roll({
     null
   )
   const dark = useDark()
-  const top = RULER + (chords?.length ? CHORDS : 0)
+  const top = RULER + (symbols && chords?.length ? CHORDS : 0)
   const duration = end - start
 
   const chordName = (c: Chord) =>
@@ -242,7 +245,7 @@ export function Roll({
 
     // ---- chord symbols
     c.font = font(15, 560)
-    for (const chord of chords ?? []) {
+    for (const chord of (symbols && chords) || []) {
       const p = of(chord.start)
       const q = of(chord.end)
       const on = now >= chord.start - 0.02 && now < chord.end - 0.02
@@ -300,7 +303,17 @@ export function Roll({
     for (const o of shown) {
       const colour = tint(o.tint, dark)
       if (o.range) {
-        const [a, b] = o.range.map(of)
+        let [a, b] = o.range.map(of)
+        // A single moment still needs something to see.
+        if (Math.abs(b - a) < 8) {
+          const middle = (a + b) / 2
+          ;[a, b] = falling
+            ? [middle + 4, middle - 4]
+            : [middle - 4, middle + 4]
+          c.fillStyle = colour
+          if (falling) c.fillRect(FALL_GUTTER, middle - 0.75, width, 1.5)
+          else c.fillRect(middle - 0.75, top, 1.5, height)
+        }
         c.fillStyle = colour
         c.globalAlpha = dark ? 0.09 : 0.07
         if (falling) c.fillRect(FALL_GUTTER, b, width, a - b)
@@ -635,6 +648,7 @@ export function Roll({
   const targetKey = target.join() + targetRange
   useEffect(() => {
     const v = view.current
+    if (player.playing && focus) v.follow = true
     if (falling || !v.scale || player.playing) return
     const times = notes.filter((n) => target.includes(n.id)).map((n) => n.start)
     const [a, b] = targetRange ?? [Math.min(...times), Math.max(...times)]
@@ -701,6 +715,35 @@ export function Roll({
   const timeAt = (x: number, y: number) =>
     axis(canvas.current!.clientWidth, canvas.current!.clientHeight).time(x, y)
 
+  const release = () => {
+    const d = drag.current
+    drag.current = null
+    if (!d) return
+    if (!d.moved) {
+      if (selection.size && !d.add) onSelect([])
+      else if (focus) onFocus()
+      else {
+        view.current.follow = true
+        player.cue(Math.max(start, Math.min(end, timeAt(d.x, d.y))))
+      }
+    } else if (d.kind === "loop") {
+      const [a, b] = [timeAt(d.x, d.y), timeAt(d.x2, d.y2)].sort(
+        (p, q) => p - q
+      )
+      if (b - a > 0.2) player.setLoop([Math.max(start, a), Math.min(end, b)])
+    } else {
+      const [l, r] = [Math.min(d.x, d.x2), Math.max(d.x, d.x2)]
+      const [t, b] = [Math.min(d.y, d.y2), Math.max(d.y, d.y2)]
+      onSelect(
+        boxes.current
+          .filter((k) => k.x < r && k.x + k.w > l && k.y < b && k.y + k.h > t)
+          .map((k) => k.note.id),
+        d.add
+      )
+    }
+    redraw.current()
+  }
+
   return (
     <div className="roll">
       <canvas
@@ -734,8 +777,14 @@ export function Roll({
           if (chip) return onFocus(focus === chip.id ? undefined : chip.id)
           const found = hit(x, y)
           if (found) {
-            onSelect([found.note.id], e.shiftKey || e.metaKey)
+            const add = e.shiftKey || e.metaKey
+            onSelect([found.note.id], add)
             const n = found.note
+            if (player.playing) {
+              view.current.follow = true
+              if (!add) player.cueNote(n)
+              return
+            }
             void synth.load().then(() => {
               synth.resume()
               if (!player.playing)
@@ -764,6 +813,8 @@ export function Roll({
           const [x, y] = point(e)
           const d = drag.current
           if (d) {
+            // The button came up somewhere we never heard about.
+            if (!(e.buttons & 1)) return release()
             d.x2 = x
             d.y2 = y
             d.moved ||= Math.hypot(x - d.x, y - d.y) > 4
@@ -788,37 +839,8 @@ export function Roll({
           drag.current = null
           redraw.current()
         }}
-        onPointerUp={() => {
-          const d = drag.current
-          drag.current = null
-          if (!d) return
-          if (!d.moved) {
-            if (selection.size && !d.add) onSelect([])
-            else if (focus) onFocus()
-            else {
-              view.current.follow = true
-              player.cue(Math.max(start, Math.min(end, timeAt(d.x, d.y))))
-            }
-          } else if (d.kind === "loop") {
-            const [a, b] = [timeAt(d.x, d.y), timeAt(d.x2, d.y2)].sort(
-              (p, q) => p - q
-            )
-            if (b - a > 0.2)
-              player.setLoop([Math.max(start, a), Math.min(end, b)])
-          } else {
-            const [l, r] = [Math.min(d.x, d.x2), Math.max(d.x, d.x2)]
-            const [t, b] = [Math.min(d.y, d.y2), Math.max(d.y, d.y2)]
-            onSelect(
-              boxes.current
-                .filter(
-                  (k) => k.x < r && k.x + k.w > l && k.y < b && k.y + k.h > t
-                )
-                .map((k) => k.note.id),
-              d.add
-            )
-          }
-          redraw.current()
-        }}
+        onPointerUp={release}
+        onLostPointerCapture={release}
       />
       {tip && (
         <div className="tip" style={{ left: tip.x, top: tip.y }}>

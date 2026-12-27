@@ -26,7 +26,7 @@ import { Chat, type Pointing } from "./Chat"
 import { Divider } from "./Divider"
 import { Icon } from "./Icon"
 import { Keyboard } from "./Keyboard"
-import { carry } from "./lib/ask"
+import { carry, notationOf } from "./lib/ask"
 import { span } from "./lib/keys"
 import { writeMidi } from "./lib/midi"
 import { pretty, scoreTake } from "./lib/score"
@@ -42,14 +42,16 @@ import {
 } from "./lib/theory"
 import { clock } from "./lib/time"
 import type {
+  Message,
   ModelId,
   Note,
   Notation,
+  Overlay,
   Recording,
   Section,
-  Take,
+  TakeId,
 } from "./lib/types"
-import { MODELS } from "./models"
+import { MODELS, takeName } from "./models"
 import { useHeldKeys, usePianoName } from "./piano"
 import { player, usePlayer } from "./player"
 import { Roll, type Labels } from "./Roll"
@@ -58,12 +60,15 @@ import { Setup } from "./Setup"
 import { Sheet } from "./Sheet"
 import {
   ask,
+  clearMarks,
   deleteChat,
   dismissJob,
   newChat,
+  notate,
   openChat,
   openSection,
   patchSection,
+  restoreMarks,
   say,
   stopAsking,
   transcribe,
@@ -86,6 +91,19 @@ const stages: Record<string, string> = {
 const flat = (s: string) =>
   s.replace(/(?<=[A-G])b/g, "♭").replace(/(?<=[A-G])#/g, "♯")
 const none: ReadonlySet<string> = new Set()
+
+/** The notes a reply's marks were drawn on. */
+const drawnOn = (message?: Message, section?: Section) =>
+  message?.model && section?.takes[message.model]?.notes
+const firstNote = (overlay: Overlay, notes: Note[], from?: Note[]) => {
+  const here = new Set(carry(overlay, notes, from).notes)
+  return notes
+    .filter((n) => here.has(n.id))
+    .reduce<Note | undefined>(
+      (a, n) => (a && a.start <= n.start ? a : n),
+      undefined
+    )
+}
 
 export function Study({ recording }: { recording: Recording }) {
   const { view, chat, chatWidth, waveHeight, model } = useSettings()
@@ -120,7 +138,9 @@ export function Study({ recording }: { recording: Recording }) {
     focus?: string
   }>({})
   const [pointing, setPointing] = useState<Pointing>()
-  const undo = useRef<{ section: string; model: ModelId; take: Take }[]>([])
+  const undo = useRef<{ section: string; restore: (s: Section) => Section }[]>(
+    []
+  )
   const [undoable, setUndoable] = useState(0)
 
   useEffect(() => {
@@ -140,13 +160,16 @@ export function Study({ recording }: { recording: Recording }) {
   const chosen = !section && loop ? loop : undefined
   const job = section && jobs[section.id]
   const take = section?.model ? section.takes[section.model] : undefined
+  const notation = useMemo(() => section && notationOf(section), [section])
+  const chords = take?.chords ?? section?.chords
+  const symbols = !section?.chordsHidden
   const transpose = section ? (transpositions[section.id] ?? 0) : 0
   const homeKey = useMemo(
     () =>
       take
-        ? (parseKey(section?.notation?.key) ?? detectKey(take.notes))
+        ? (parseKey(notation?.key) ?? detectKey(take.notes))
         : parseKey("C major")!,
-    [take, section?.notation?.key]
+    [take, notation?.key]
   )
   const musicKey = useMemo(
     () => (transpose ? transposeKey(homeKey, transpose) : homeKey),
@@ -156,11 +179,13 @@ export function Study({ recording }: { recording: Recording }) {
     () =>
       section && take
         ? scoreTake(take, section.start, section.end, {
-            notation: section.notation,
-            chords: section.chords?.map((c) => ({
-              ...c,
-              symbol: transposeSymbol(c.symbol, transpose, musicKey),
-            })),
+            notation,
+            chords: symbols
+              ? chords?.map((c) => ({
+                  ...c,
+                  symbol: transposeSymbol(c.symbol, transpose, musicKey),
+                }))
+              : undefined,
             title: recording.title,
             transpose,
             key: musicKey,
@@ -171,8 +196,9 @@ export function Study({ recording }: { recording: Recording }) {
       take,
       section?.start,
       section?.end,
-      section?.notation,
-      section?.chords,
+      notation,
+      chords,
+      symbols,
       transpose,
       musicKey,
       recording.title,
@@ -195,6 +221,17 @@ export function Study({ recording }: { recording: Recording }) {
     )
   }, [take, grid, transpose])
 
+  // The recording can't play notes Claude wrote, so the piano takes over.
+  const rewritten = take?.rewrite && section ? section.id + section.model : ""
+  const wasRewritten = useRef("")
+  useEffect(() => {
+    const before = wasRewritten.current
+    wasRewritten.current = rewritten
+    if (rewritten && rewritten !== before) player.setSound("piano")
+    if (!rewritten && before && !transpose) player.setSound("recording")
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rewritten])
+
   const range = useMemo(
     () => span(take?.notes.map((n) => n.pitch + transpose) ?? []),
     [take, transpose]
@@ -210,7 +247,7 @@ export function Study({ recording }: { recording: Recording }) {
   // Marks belong to one reply at a time, the newest unless you pick another.
   const saved = section?.messages
   const messages = useMemo(() => saved ?? [], [saved])
-  const marked = messages.filter((m) => m.overlays?.length)
+  const marked = messages.filter((m) => m.overlays?.length && !m.cleared)
   const own = shownFor.section === section?.id ? shownFor : {}
   const shown = !marks
     ? undefined
@@ -219,22 +256,16 @@ export function Study({ recording }: { recording: Recording }) {
     () =>
       take && shown?.overlays
         ? shown.overlays
-            .map((o) =>
-              carry(
-                o,
-                take.notes,
-                shown.model && section?.takes[shown.model]?.notes
-              )
-            )
+            .map((o) => carry(o, take.notes, drawnOn(shown, section)))
             .filter((o) => o.range || o.notes.length)
         : [],
-    [shown, take, section?.takes]
+    [shown, take, section]
   )
   const focus =
     pointing?.overlay ??
     (overlays.some((o) => o.id === own.focus) ? own.focus : undefined)
   const focused = overlays.find((o) => o.id === own.focus)
-  const from = shown?.model && section?.takes[shown.model]?.notes
+  const from = drawnOn(shown, section)
   const lit = useMemo(() => {
     if (!take || !pointing || pointing.overlay) return
     if (pointing.notes) {
@@ -246,9 +277,10 @@ export function Study({ recording }: { recording: Recording }) {
       return new Set(carried.notes)
     }
     const [a, b] = pointing.range!
+    const slack = b - a < 0.1 ? 0.12 : 0.03
     return new Set(
       take.notes
-        .filter((n) => n.start >= a - 0.03 && n.start <= b)
+        .filter((n) => n.start >= a - slack && n.start <= b + slack - 0.03)
         .map((n) => n.id)
     )
   }, [pointing, take, from])
@@ -269,25 +301,41 @@ export function Study({ recording }: { recording: Recording }) {
       }),
     [section?.id]
   )
+  /** Go to the notes, in the version they were written for if need be. */
+  const visit = useCallback(
+    (overlay: Overlay, message?: Message) => {
+      if (!section || !take) return []
+      const own = drawnOn(message, section)
+      const { notes } = carry(overlay, take.notes, own)
+      let first = firstNote({ ...overlay, notes }, take.notes)
+      if (first) {
+        player.cueNote(first)
+        return notes
+      }
+      first = own && firstNote(overlay, own)
+      if (!first) return []
+      patchSection(recording.id, section.id, (s) => ({
+        ...s,
+        model: message!.model,
+      }))
+      player.cueNote(first)
+      return overlay.notes
+    },
+    [recording.id, section, take]
+  )
   const showMessage = useCallback(
     (message: string, target?: string) => {
       showMarks(true)
       setShown({ section: section?.id, message, focus: target })
       setPointing(undefined)
-      const overlay = messages
-        .find((m) => m.id === message)
-        ?.overlays?.find((o) => o.id === target)
-      if (!overlay || !take || player.playing) return
-      const at =
-        overlay.range?.[0] ??
-        Math.min(
-          ...take.notes
-            .filter((n) => overlay.notes.includes(n.id))
-            .map((n) => n.start)
-        )
-      if (Number.isFinite(at)) player.cue(at)
+      if (section) restoreMarks(recording.id, section.id, message)
+      const from = messages.find((m) => m.id === message)
+      const overlay = from?.overlays?.find((o) => o.id === target)
+      if (!from || !overlay || !take || !section) return
+      if (overlay.range) return player.cue(overlay.range[0])
+      visit(overlay, from)
     },
-    [section?.id, messages, take, showMarks]
+    [section, recording.id, messages, take, showMarks, visit]
   )
   const point = useCallback(
     (target?: Pointing, open?: boolean) => {
@@ -302,12 +350,21 @@ export function Study({ recording }: { recording: Recording }) {
         player.cue(a)
       }
       if (target?.notes && take) {
-        const ids = take.notes.filter((n) => target.notes!.includes(n.id))
-        select(ids.map((n) => n.id))
-        if (ids[0] && !player.playing) player.cue(ids[0].start)
+        const mark: Overlay = {
+          id: "",
+          label: "",
+          tint: "blue",
+          notes: target.notes,
+        }
+        select(
+          visit(
+            mark,
+            messages.find((m) => m.id === target.message)
+          )
+        )
       }
     },
-    [section, take, select]
+    [section, take, select, visit, messages]
   )
 
   // --------------------------------------------------------------- actions
@@ -339,26 +396,101 @@ export function Study({ recording }: { recording: Recording }) {
     setPointing(undefined)
     write()
   }
-  const edit = (change: (n: Note) => Note | undefined) => {
-    if (!section?.model || !take || !selection.size) return
-    undo.current.push({ section: section.id, model: section.model, take })
+  const remember = (restore: (s: Section) => Section) => {
+    if (!section) return
+    undo.current.push({ section: section.id, restore })
     setUndoable(undo.current.length)
+  }
+  const edit = (change: (n: Note) => Note | undefined) => {
+    const id = section?.model
+    if (!id || !take || !selection.size) return
+    if (take.rewrite && asks[section.id])
+      return say("Claude is still writing this version. Edit it in a moment.")
+    remember((s) => ({ ...s, takes: { ...s.takes, [id]: take } }))
     const notes = take.notes.flatMap((n) =>
       selection.has(n.id) ? (change(n) ?? []) : n
     )
     patchSection(recording.id, section.id, (s) => ({
       ...s,
-      takes: { ...s.takes, [s.model!]: { ...take, notes, edited: true } },
+      takes: { ...s.takes, [id]: { ...take, notes, edited: true } },
     }))
   }
   const revert = () => {
     const last = undo.current.pop()
     setUndoable(undo.current.length)
     if (!last) return
-    patchSection(recording.id, last.section, (s) => ({
+    patchSection(recording.id, last.section, last.restore)
+  }
+  const wipeMarks = () => {
+    if (!section || !marked.length) return
+    const ids = marked.map((m) => m.id)
+    const bring = (list: Message[]) =>
+      list.map((m) => (ids.includes(m.id) ? { ...m, cleared: undefined } : m))
+    remember((s) => ({
       ...s,
-      takes: { ...s.takes, [last.model]: last.take },
+      messages: bring(s.messages),
+      chats: s.chats?.map((c) => ({ ...c, messages: bring(c.messages) })),
     }))
+    clearMarks(recording.id, section.id)
+    setShown({})
+    setPointing(undefined)
+  }
+  const wipeChords = () => {
+    const id = section?.model
+    if (!id || !take || !chords?.length) return
+    const put = (value?: Section["chords"]) => (s: Section) =>
+      take.rewrite
+        ? {
+            ...s,
+            takes: { ...s.takes, [id]: { ...s.takes[id]!, chords: value } },
+          }
+        : { ...s, chords: value }
+    remember(put(take.rewrite ? take.chords : chords))
+    // A version without its own symbols would show the recording's again.
+    patchSection(recording.id, section.id, put(take.rewrite ? [] : undefined))
+  }
+  const deleteVersion = () => {
+    const id = section?.model
+    if (!id || !take?.rewrite) return
+    const { from } = take.rewrite
+    remember((s) => ({ ...s, model: id, takes: { ...s.takes, [id]: take } }))
+    patchSection(recording.id, section.id, (s) => {
+      const takes = { ...s.takes }
+      delete takes[id]
+      return { ...s, model: from, takes }
+    })
+  }
+  const layerMenu = async () => {
+    const id = await window.shed.menu([
+      {
+        label: "Show Claude’s Marks",
+        id: "marks",
+        accelerator: "O",
+        checked: marks && !!marked.length,
+        enabled: !!marked.length,
+      },
+      {
+        label: "Show Chord Symbols",
+        id: "chords",
+        checked: symbols && !!chords?.length,
+        enabled: !!chords?.length,
+      },
+      { label: "-" },
+      { label: "Clear Marks", id: "clear", enabled: !!marked.length },
+      {
+        label: "Clear Chord Symbols",
+        id: "clearchords",
+        enabled: !!chords?.length,
+      },
+    ])
+    if (id === "marks") showMarks(!marks)
+    if (id === "chords" && section)
+      patchSection(recording.id, section.id, (s) => ({
+        ...s,
+        chordsHidden: symbols || undefined,
+      }))
+    if (id === "clear") wipeMarks()
+    if (id === "clearchords") wipeChords()
   }
   const hand = (h: "L" | "R") => edit((n) => ({ ...n, hand: h }))
   const remove = () => {
@@ -374,6 +506,14 @@ export function Study({ recording }: { recording: Recording }) {
       Math.min(section.end, Math.max(b, a + 0.4)),
     ])
     player.cue(a)
+  }
+  const loopRange = ([a, b]: [number, number]) => {
+    if (!section) return
+    // A single moment is heard with what leads into it and what follows.
+    const [from, to] = b - a < 0.4 ? [a - 0.5, b + 1] : [a, b]
+    const start = Math.max(section.start, from)
+    player.setLoop([start, Math.min(section.end, to)])
+    player.cue(start)
   }
   const noteMenu = async () => {
     const chosen = take?.notes.filter((n) => selection.has(n.id)) ?? []
@@ -405,7 +545,8 @@ export function Study({ recording }: { recording: Recording }) {
     const name =
       recording.title +
       " " +
-      section.name.replaceAll(":", ".").replaceAll(" – ", "-")
+      section.name.replaceAll(":", ".").replaceAll(" – ", "-") +
+      (take.rewrite ? " " + take.rewrite.title : "")
     try {
       if (kind === "midi")
         await window.shed.export(
@@ -457,6 +598,7 @@ export function Study({ recording }: { recording: Recording }) {
     command.current = (c) => {
       if (["midi", "musicxml", "pdf"].includes(c)) void exportAs(c)
       if (c === "newchat") freshChat()
+      if (c === "clearmarks") wipeMarks()
     }
     keys.current = (e) => {
       const target = e.target as HTMLElement
@@ -550,6 +692,8 @@ export function Study({ recording }: { recording: Recording }) {
     window.addEventListener("pointerdown", press, true)
     const fresh = () => command.current("newchat")
     window.addEventListener("newchat", fresh)
+    const clear = () => command.current("clearmarks")
+    window.addEventListener("clearmarks", clear)
     window.addEventListener("keydown", down)
     const off = window.shed.on((e) => {
       if (e.type === "command") command.current(String(e.command))
@@ -557,6 +701,7 @@ export function Study({ recording }: { recording: Recording }) {
     return () => {
       window.removeEventListener("pointerdown", press, true)
       window.removeEventListener("newchat", fresh)
+      window.removeEventListener("clearmarks", clear)
       window.removeEventListener("keydown", down)
       off()
     }
@@ -589,6 +734,9 @@ export function Study({ recording }: { recording: Recording }) {
               setKeyboard={setStrip}
               marks={marked.length ? marks : undefined}
               setMarks={showMarks}
+              chords={!!chords?.length}
+              onLayers={() => void layerMenu()}
+              onDeleteVersion={deleteVersion}
               undoable={undoable > 0}
               onUndo={revert}
               onExport={(k) => void exportAs(k)}
@@ -617,7 +765,8 @@ export function Study({ recording }: { recording: Recording }) {
                     start={section.start}
                     end={section.end}
                     grid={score.grid}
-                    chords={section.chords}
+                    chords={chords}
+                    symbols={symbols}
                     overlays={overlays}
                     focus={focus}
                     labels={labels}
@@ -651,10 +800,8 @@ export function Study({ recording }: { recording: Recording }) {
                       aria-label="Loop this mark"
                       title="Loop this"
                       onClick={() => {
-                        if (focused.range) {
-                          player.setLoop(focused.range)
-                          player.cue(focused.range[0])
-                        } else
+                        if (focused.range) loopRange(focused.range)
+                        else
                           loopNotes(
                             take.notes.filter((n) =>
                               focused.notes.includes(n.id)
@@ -863,7 +1010,8 @@ export function Study({ recording }: { recording: Recording }) {
             onTranspose={(n) => {
               if (!section) return
               setTranspositions((t) => ({ ...t, [section.id]: n }))
-              if (!n && transpose) player.setSound("recording")
+              if (!n && transpose)
+                player.setSound(rewritten ? "piano" : "recording")
             }}
           />
           <Waveform
@@ -905,6 +1053,14 @@ export function Study({ recording }: { recording: Recording }) {
               waiting={!!job && !job.error}
               selected={[...selection]}
               shown={shown?.id}
+              section={section}
+              onTake={(id) =>
+                section &&
+                patchSection(recording.id, section.id, (s) => ({
+                  ...s,
+                  model: id,
+                }))
+              }
               focus={own.focus}
               point={point}
               onShow={(id) => shown?.id !== id && showMessage(id)}
@@ -930,6 +1086,9 @@ function Toolbar({
   setKeyboard,
   marks,
   setMarks,
+  chords,
+  onLayers,
+  onDeleteVersion,
   undoable,
   onUndo,
   onExport,
@@ -944,6 +1103,9 @@ function Toolbar({
   /** Undefined while Claude has not drawn anything. */
   marks?: boolean
   setMarks: (v: boolean) => void
+  chords: boolean
+  onLayers: () => void
+  onDeleteVersion: () => void
   undoable: boolean
   onUndo: () => void
   onExport: (kind: string) => void
@@ -951,12 +1113,11 @@ function Toolbar({
   const { view } = useSettings()
   const jobs = useStore((s) => s.jobs)
   const model = section.model!
+  const { rewrite } = section.takes[model]!
+  const asking = useStore((s) => !!s.asks[section.id])
   const job = jobs[section.id]
-  const notate = (change: Notation) =>
-    patchSection(recording.id, section.id, (s) => ({
-      ...s,
-      notation: { ...s.notation, ...change },
-    }))
+  const write = (change: Notation) =>
+    patchSection(recording.id, section.id, (s) => notate(s, model, change))
   return (
     <div className="toolbar">
       <div className="segments" role="radiogroup" aria-label="View">
@@ -974,10 +1135,20 @@ function Toolbar({
       </div>
       <button
         className="menu-button"
-        title="Which model’s reading to show"
+        title={
+          rewrite
+            ? "Claude’s version. The original transcription is in this menu."
+            : "Which transcription to show"
+        }
         onClick={async () => {
-          const id = await window.shed.menu(
-            (Object.keys(MODELS) as ModelId[]).map((m) => ({
+          const versions = (Object.keys(section.takes) as TakeId[]).filter(
+            (t) => section.takes[t]?.rewrite
+          )
+          const id = await window.shed.menu([
+            ...(versions.length
+              ? [{ label: "Original Transcription", header: true }]
+              : []),
+            ...(Object.keys(MODELS) as ModelId[]).map((m) => ({
               label: section.takes[m]
                 ? MODELS[m].name
                 : "Transcribe with " + MODELS[m].name,
@@ -986,13 +1157,38 @@ function Toolbar({
                 : MODELS[m].detail,
               id: m,
               checked: m === model,
-            }))
-          )
+            })),
+            ...(versions.length
+              ? [
+                  { label: "-" },
+                  { label: "Claude’s Versions", header: true },
+                  ...versions.map((v) => ({
+                    label: takeName(section, v),
+                    sublabel:
+                      section.takes[v]!.rewrite!.detail ??
+                      section.takes[v]!.notes.length + " notes",
+                    id: v,
+                    checked: v === model,
+                  })),
+                ]
+              : []),
+            ...(rewrite
+              ? [
+                  { label: "-" },
+                  {
+                    label: "Delete This Version",
+                    id: "delete",
+                    enabled: !asking,
+                  },
+                ]
+              : []),
+          ])
+          if (id === "delete") return onDeleteVersion()
           if (!id || id === model) return
-          if (section.takes[id as ModelId])
+          if (section.takes[id as TakeId])
             patchSection(recording.id, section.id, (s) => ({
               ...s,
-              model: id as ModelId,
+              model: id as TakeId,
             }))
           else
             void transcribe(
@@ -1003,7 +1199,11 @@ function Toolbar({
         }}
       >
         {job && !job.error ? <i className="spinner" /> : null}
-        <span>{MODELS[job && !job.error ? job.model : model].name}</span>
+        <span className="take-name">
+          {job && !job.error
+            ? MODELS[job.model].name
+            : takeName(section, model)}
+        </span>
         <Icon icon={ArrowDown01Icon} size={12} strokeWidth={2} />
       </button>
       {job?.error && (
@@ -1020,7 +1220,7 @@ function Toolbar({
         className="menu-button"
         title="Key, metre and rhythm"
         onClick={async () => {
-          const n = section.notation ?? {}
+          const n = notationOf(section) ?? {}
           const keyItem = (k: string, minor: boolean) => ({
             label: flat(k) + (minor ? " Minor" : " Major"),
             id: "key:" + k + (minor ? " minor" : " major"),
@@ -1081,15 +1281,14 @@ function Toolbar({
           ])
           if (!id) return
           const [kind, value] = id.split(":")
-          if (kind === "key") notate({ key: value || undefined })
+          if (kind === "key") write({ key: value || undefined })
           if (kind === "meter")
-            notate({ meter: value ? Number(value) : undefined, shift: 0 })
+            write({ meter: value ? Number(value) : undefined, shift: 0 })
           if (kind === "swing")
-            notate({ swing: value ? value === "yes" : undefined })
-          if (kind === "shift")
-            notate({ shift: (n.shift ?? 0) + Number(value) })
+            write({ swing: value ? value === "yes" : undefined })
+          if (kind === "shift") write({ shift: (n.shift ?? 0) + Number(value) })
           if (kind === "pulse")
-            notate({
+            write({
               pulse: n.pulse === Number(value) ? undefined : Number(value),
             })
         }}
@@ -1109,7 +1308,7 @@ function Toolbar({
       {undoable && (
         <button
           className="icon-button"
-          aria-label="Undo note edit"
+          aria-label="Undo"
           title="Undo (⌘Z)"
           onClick={onUndo}
         >
@@ -1127,6 +1326,17 @@ function Toolbar({
           <span>Marks</span>
         </button>
       )}
+      {(marks !== undefined || chords) && (
+        <button
+          className="menu-button layers"
+          aria-label="Marks and chord symbols"
+          title="Show, hide or clear what Claude put on the music"
+          onClick={onLayers}
+        >
+          {marks === undefined && <span>Chords</span>}
+          <Icon icon={ArrowDown01Icon} size={12} strokeWidth={2} />
+        </button>
+      )}
       {view !== "sheet" && (
         <button
           className="icon-button"
@@ -1137,12 +1347,12 @@ function Toolbar({
               { label: "Note Names", id: "names", checked: labels === "names" },
               {
                 label: "Chord Degrees",
-                sublabel: section.chords
+                sublabel: chords
                   ? undefined
                   : "Ask Claude for the changes first",
                 id: "degrees",
                 checked: labels === "degrees",
-                enabled: !!section.chords,
+                enabled: chords,
               },
               { label: "No Labels", id: "off", checked: labels === "off" },
             ])

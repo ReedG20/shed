@@ -37,11 +37,13 @@ export function Divider({
         drag.current = { start: vertical ? e.clientX : e.clientY, size: value }
       }}
       onPointerMove={(e) => {
+        if (!(e.buttons & 1)) drag.current = null
         const d = drag.current
         if (d) set(d.size + d.start - (vertical ? e.clientX : e.clientY))
       }}
       onPointerUp={() => (drag.current = null)}
       onPointerCancel={() => (drag.current = null)}
+      onLostPointerCapture={() => (drag.current = null)}
       onDoubleClick={() => set(initial)}
       onKeyDown={(e) => {
         const step = e.shiftKey ? 40 : 10

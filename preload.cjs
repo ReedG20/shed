@@ -36,6 +36,7 @@ const expose = [
   ...["list", "save", "add", "cancel", "trash", "reveal", "choose"],
   ...["transcribe", "engine", "setup", "claudeStatus", "models", "ask"],
   ...["stop", "practice", "practiced", "export", "print", "openLink", "glass"],
+  ...["update", "restart"],
 ]
 contextBridge.exposeInMainWorld("shed", {
   ...Object.fromEntries(

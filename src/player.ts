@@ -152,6 +152,10 @@ class Player {
     this.start = Math.max(0, Math.min(this.duration - 0.02, time))
     this.seek(this.start)
   }
+  /** Play from the very start of a note, and not a hair after it. */
+  cueNote(note: Note) {
+    this.cue(note.start - 0.015)
+  }
   /** Hear it again from the start marker, whether playing or not. */
   replay() {
     this.drilled = Date.now()

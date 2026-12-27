@@ -19,6 +19,18 @@ export default defineConfig({
     react(),
     tailwindcss(),
     {
+      // The store and player keep state in their modules. Swapping one in
+      // place would leave two, so reload and let the store resume.
+      name: "shed-reload",
+      apply: "serve",
+      hotUpdate({ file }) {
+        if (this.environment.name !== "client" || !/\/src\/.*\.ts$/.test(file))
+          return
+        this.environment.hot.send({ type: "full-reload" })
+        return []
+      },
+    },
+    {
       // Vite's dev client needs inline scripts, so only builds get the policy.
       name: "shed-csp",
       apply: "build",

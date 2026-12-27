@@ -22,7 +22,14 @@ import { ExerciseCard } from "./ExerciseCard"
 import { Icon } from "./Icon"
 import { PRESETS } from "./lib/presets"
 import { ago } from "./lib/time"
-import type { Conversation, Message, Overlay } from "./lib/types"
+import type {
+  Conversation,
+  Message,
+  Overlay,
+  Section,
+  TakeId,
+} from "./lib/types"
+import { takeName } from "./models"
 import { set, useSettings } from "./settings"
 import type { MenuItem } from "./shed"
 import { useStore } from "./store"
@@ -41,14 +48,21 @@ export type Pointing = {
   overlay?: string
   notes?: string[]
   range?: [number, number]
+  /** The reply the link is in. */
+  message?: string
 }
 export function parseLink(href: string | undefined): Pointing | undefined {
   if (!href?.startsWith("#")) return
   const target = decodeURIComponent(href.slice(1))
   if (/^a\d+$/.test(target)) return { overlay: target }
-  const range = /^t=([\d.]+)-([\d.]+)$/.exec(target)
-  if (range) return { range: [Number(range[1]), Number(range[2])] }
-  if (/^[nd]\d+(,[nd]\d+)*$/.test(target)) return { notes: target.split(",") }
+  // One time is a single moment on the music.
+  const range = /^t=(\d+(?:\.\d+)?)(?:[-–](\d+(?:\.\d+)?))?$/.exec(target)
+  if (range) {
+    const [a, b] = [Number(range[1]), Number(range[2] ?? range[1])]
+    return { range: [Math.min(a, b), Math.max(a, b)] }
+  }
+  if (/^[ndr]\d+(, ?[ndr]\d+)*$/.test(target))
+    return { notes: target.split(/, ?/) }
 }
 
 const effortName = (e: string) =>
@@ -122,9 +136,11 @@ const Reply = memo(function Reply({
   latest,
   active,
   focus,
+  section,
   point,
   onShow,
   onFocus,
+  onTake,
   onAsk,
 }: {
   message: Message
@@ -133,9 +149,11 @@ const Reply = memo(function Reply({
   /** Its marks are the ones on the music now. */
   active: boolean
   focus?: string
+  section?: Section
   point: (target?: Pointing, open?: boolean) => void
   onShow: (id: string) => void
   onFocus: (message: string, overlay?: string) => void
+  onTake: (id: TakeId) => void
   onAsk: (text: string) => void
 }) {
   const { overlays = [], exercises = [], steps = [] } = message
@@ -164,7 +182,7 @@ const Reply = memo(function Reply({
         onClick={() => {
           onShow(message.id)
           if (overlay) onFocus(message.id, overlay.id)
-          else point(target, true)
+          else point({ ...target, message: message.id }, true)
         }}
       >
         {children}
@@ -184,6 +202,24 @@ const Reply = memo(function Reply({
           {message.text}
         </Markdown>
       )}
+      {message.versions?.map((id) => {
+        const take = section?.takes[id]
+        if (!section || !take?.rewrite) return null
+        const showing = section.model === id
+        return (
+          <div className="version" key={id}>
+            <span>
+              <b>{takeName(section, id)}</b>
+              <small>
+                {take.rewrite.detail ?? take.notes.length + " notes"}
+              </small>
+            </span>
+            <button onClick={() => onTake(showing ? take.rewrite!.from : id)}>
+              {showing ? "Show original" : "Show version"}
+            </button>
+          </div>
+        )
+      })}
       {overlays.length > 0 && (
         <ul className="marks" aria-label="Marks on the music">
           {overlays.map((o: Overlay) => (
@@ -326,9 +362,11 @@ export function Chat({
   selected,
   shown,
   focus,
+  section,
   point,
   onShow,
   onFocus,
+  onTake,
   onClearSelection,
   onAsk,
   onStop,
@@ -345,9 +383,11 @@ export function Chat({
   selected: string[]
   shown?: string
   focus?: string
+  section?: Section
   point: (target?: Pointing, open?: boolean) => void
   onShow: (id: string) => void
   onFocus: (message: string, overlay?: string) => void
+  onTake: (id: TakeId) => void
   onClearSelection: () => void
   onAsk: (text: string, prompt?: string) => void
   onStop: () => void
@@ -428,9 +468,11 @@ export function Chat({
                   latest={i === messages.length - 1}
                   active={shown === m.id}
                   focus={shown === m.id ? focus : undefined}
+                  section={m.versions && section}
                   point={point}
                   onShow={onShow}
                   onFocus={onFocus}
+                  onTake={onTake}
                   onAsk={(q) => send(q)}
                 />
               )

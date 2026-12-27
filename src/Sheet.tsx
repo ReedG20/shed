@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { tint, useFrame } from "./canvas"
-import type { Score } from "./lib/score"
+import { toTime, type Grid, type Score } from "./lib/score"
 import type { Note, Overlay } from "./lib/types"
 import { player } from "./player"
 import { useDark } from "./settings"
@@ -14,6 +14,91 @@ type Mark = {
   roles: { x: number; y: number; text: string }[]
 }
 
+type System = { x: number; right: number; top: number; bottom: number }
+/** Where the music is on the page at a moment, in order of time. */
+type Stop = { time: number; x: number; system: System }
+
+/** Follow the noteheads, and the barlines where a hand rests. */
+function timeline(
+  root: HTMLElement,
+  notes: Note[],
+  score: Score & { grid: Grid }
+) {
+  const heads = new Map<string, Element>()
+  for (const el of root.querySelectorAll(".note"))
+    if (!heads.has(el.id)) heads.set(el.id, el)
+  const origin = root.getBoundingClientRect()
+  const systems = new Map<Element, System>()
+  for (const el of root.querySelectorAll(".system")) {
+    const lines = [...el.querySelectorAll(".staff > path")].map((p) =>
+      p.getBoundingClientRect()
+    )
+    if (!lines.length) continue
+    systems.set(el, {
+      x: Math.min(...lines.map((r) => r.left)) - origin.x,
+      right: Math.max(...lines.map((r) => r.right)) - origin.x,
+      top: Math.min(...lines.map((r) => r.top)) - origin.y,
+      bottom: Math.max(...lines.map((r) => r.bottom)) - origin.y,
+    })
+  }
+  const order = [...systems.values()]
+  const stops: Stop[] = []
+  const add = (time: number, x: number, system: System) => {
+    const last = stops.at(-1)
+    // Hands snapped to different rhythms must not make the playhead go back.
+    if (last) {
+      const by = order.indexOf(system) - order.indexOf(last.system)
+      if (by < 0 || (!by && x < last.x)) return
+    }
+    stops.push({ time, x, system })
+  }
+  for (const n of [...notes].sort((a, b) => a.start - b.start)) {
+    const el = heads.get(n.id)
+    const system = el && systems.get(el.closest(".system")!)
+    if (!system) continue
+    const r = (el.querySelector(".notehead") ?? el).getBoundingClientRect()
+    add(n.start, r.x + r.width / 2 - origin.x, system)
+  }
+  const { beats, meter, origin: first } = score.grid
+  const started = new Set<System>()
+  const bars = [...root.querySelectorAll(".measure")].flatMap((el, i) => {
+    const system = systems.get(el.closest(".system")!)
+    if (!system) return []
+    const time = toTime(beats, first + (i + 1) * meter)
+    const lines = [...el.querySelectorAll(".staff > path")]
+    const x =
+      Math.max(...lines.map((p) => p.getBoundingClientRect().right)) - origin.x
+    // A line that opens with a rest is already the line being played.
+    const opens = !started.has(system)
+    started.add(system)
+    const start = toTime(beats, first + i * meter)
+    const played = (t: number) => stops.some((s) => Math.abs(s.time - t) < 0.15)
+    return [
+      ...(opens && !played(start)
+        ? [{ time: start, x: system.x, system }]
+        : []),
+      ...(played(time) ? [] : [{ time, x, system }]),
+    ]
+  })
+  const all = [...stops, ...bars].sort((a, b) => a.time - b.time)
+  stops.length = 0
+  for (const s of all) add(s.time, s.x, s.system)
+  return stops
+}
+
+function locate(stops: Stop[], time: number) {
+  if (!stops.length) return
+  const next = stops.findIndex((s) => s.time > time)
+  if (next === 0) return stops[0]
+  const a = stops.at(next < 0 ? -1 : next - 1)!
+  if (next < 0) return a
+  const b = stops[next]
+  // A line ends at its own right edge, not halfway to the next one.
+  const to = b.system === a.system ? b.x : a.system.right
+  const share = (time - a.time) / (b.time - a.time)
+  return { ...a, x: a.x + (to - a.x) * share }
+}
+
 export function Sheet({
   score,
   notes,
@@ -25,7 +110,7 @@ export function Sheet({
   onFocus,
   onMenu,
 }: {
-  score: Score
+  score: Score & { grid: Grid }
   notes: Note[]
   overlays: Overlay[]
   focus?: string
@@ -38,6 +123,8 @@ export function Sheet({
   const scroller = useRef<HTMLDivElement>(null)
   const page = useRef<HTMLDivElement>(null)
   const sounding = useRef<Element[]>([])
+  const playhead = useRef<HTMLDivElement>(null)
+  const stops = useRef<Stop[]>([])
   const [width, setWidth] = useState(0)
   const [svg, setSvg] = useState<{ html: string; key: number } | null>(null)
   const [failure, setFailure] = useState("")
@@ -96,6 +183,12 @@ export function Sheet({
   ])
 
   useLayoutEffect(() => {
+    if (page.current && svg)
+      stops.current = timeline(page.current, notes, score)
+    // The engraving is what moves things, and it follows the score.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [svg])
+  useLayoutEffect(() => {
     const root = page.current
     if (!root || !svg) return
     const origin = root.getBoundingClientRect()
@@ -114,13 +207,16 @@ export function Sheet({
       el.getBoundingClientRect()
     )
     const ranges = (o: Overlay) =>
-      o.range
-        ? notes
-            .filter(
-              (n) => n.start >= o.range![0] - 0.03 && n.start < o.range![1]
-            )
-            .map((n) => n.id)
-        : o.notes
+      // A single moment has no notes of its own. It is marked by place below.
+      o.range && o.range[0] === o.range[1]
+        ? []
+        : o.range
+          ? notes
+              .filter(
+                (n) => n.start >= o.range![0] - 0.03 && n.start < o.range![1]
+              )
+              .map((n) => n.id)
+          : o.notes
     for (const o of shown) {
       const colour = tint(o.tint, dark)
       if (!o.range) for (const id of o.notes) paint(id, colour)
@@ -151,7 +247,15 @@ export function Sheet({
           h: Math.max(...rects.map((r) => r.bottom)) - origin.y + 6 - y,
         }
       })
-      if (!boxes.length) continue
+      if (!boxes.length) {
+        // One moment, a rest, or a note the engraving left out: mark the place.
+        const ids = new Set(o.notes)
+        const from = o.range?.[0] ?? notes.find((n) => ids.has(n.id))?.start
+        const at = from !== undefined && locate(stops.current, from)
+        if (!at) continue
+        const { top, bottom } = at.system
+        boxes.push({ x: at.x - 9, y: top - 8, w: 18, h: bottom - top + 16 })
+      }
       const w = o.label.length * 6.3 + 18
       const x = Math.max(0, Math.min(origin.width - w, boxes[0].x))
       const taken = [
@@ -204,7 +308,8 @@ export function Sheet({
       element.scrollTo({ top: Math.max(0, y - 90), behavior: "smooth" })
   }, [focus, marks])
 
-  const system = useRef<Element | null>(null)
+  const system = useRef<System | null>(null)
+  const seen = useRef(0)
   useFrame(() => {
     for (const el of sounding.current) el.classList.remove("sounding")
     const now = player.time
@@ -213,16 +318,25 @@ export function Sheet({
     )
     sounding.current = active.flatMap((n) => elements(n.id).slice(0, 1))
     for (const el of sounding.current) el.classList.add("sounding")
-    const at = sounding.current[0]?.closest(".system")
-    if (player.playing && at && at !== system.current) {
-      system.current = at
-      const box = at.getBoundingClientRect()
-      const view = scroller.current!.getBoundingClientRect()
-      if (box.top < view.top + 20 || box.bottom > view.bottom - 10)
-        scroller.current!.scrollBy({
-          top: box.top - view.top - 50,
-          behavior: "smooth",
-        })
+    // Clicking a note rests just before it, which is still that note.
+    const at = locate(stops.current, now + 0.03)
+    const line = playhead.current
+    if (!line) return
+    line.hidden = !at
+    if (!at) return
+    const { top, bottom } = at.system
+    line.style.height = bottom - top + 28 + "px"
+    line.style.transform = `translate(${at.x}px, ${top - 14}px)`
+    const moved = !player.playing && Math.abs(now - seen.current) > 0.01
+    seen.current = now
+    if ((player.playing || moved) && at.system !== system.current) {
+      system.current = at.system
+      const view = scroller.current!
+      if (
+        top - 40 < view.scrollTop ||
+        bottom + 20 > view.scrollTop + view.clientHeight
+      )
+        view.scrollTo({ top: Math.max(0, top - 60), behavior: "smooth" })
     }
   }, scroller)
 
@@ -247,7 +361,8 @@ export function Sheet({
             return
           }
           onSelect([found.id], e.shiftKey || e.metaKey)
-          if (!player.playing) player.cue(found.start)
+          if (!player.playing || !(e.shiftKey || e.metaKey))
+            player.cueNote(found)
         }}
       >
         <svg className="sheet-marks" aria-hidden>
@@ -270,6 +385,7 @@ export function Sheet({
             dangerouslySetInnerHTML={{ __html: svg.html }}
           />
         )}
+        <div className="sheet-playhead" ref={playhead} aria-hidden hidden />
         {marks.map((m) => (
           <div key={m.id} style={{ "--tint": m.colour } as React.CSSProperties}>
             {m.label && (

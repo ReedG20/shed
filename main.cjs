@@ -49,12 +49,14 @@ const { Engine } = require("./engine.cjs")
 const { Library } = require("./library.cjs")
 const { Claude } = require("./claude.cjs")
 const { Practice } = require("./practice.cjs")
+const { Updates } = require("./updates.cjs")
 
 const data = app.getPath("userData")
 const engine = new Engine(data)
 const library = new Library(join(data, "Library"), engine)
 const claude = new Claude(join(data, "Claude"))
 const practice = new Practice(join(data, "practice.json"))
+const updates = new Updates()
 const dev =
   !app.isPackaged &&
   process.argv.find((a) => /^http:\/\/127\.0\.0\.1:\d+\/$/.test(a))
@@ -98,7 +100,13 @@ const tell = (event) => {
 }
 
 handle("list", () => library.list())
-handle("save", (_, record) => library.save(record))
+/** Writes under way. Quitting waits for them, or the last edit is lost. */
+const writes = new Set()
+const finish = (work) => {
+  writes.add(work)
+  return work.finally(() => writes.delete(work))
+}
+handle("save", (_, record) => finish(library.save(record)))
 handle("add", (_, job, source) =>
   library.add(job, source, (label, value) =>
     tell({ type: "import", job, label, value })
@@ -154,9 +162,11 @@ handle("ask", async (_, request) => {
   if (testing && globalThis.testAsk) return globalThis.testAsk(request, emit)
   return claude.ask(request, emit)
 })
+handle("update", () => updates.ready)
+handle("restart", () => updates.install())
 handle("stop", (_, id) => claude.stop(id))
 handle("practice", () => practice.read())
-handle("practiced", (_, day, change) => practice.add(day, change))
+handle("practiced", (_, day, change) => finish(practice.add(day, change)))
 handle("export", async (_, name, bytes) => {
   const clean = basename(name).replace(/[/:\\]/g, "-")
   const path = testing
@@ -381,11 +391,8 @@ app.whenReady().then(() => {
           submenu: [
             { role: "about" },
             {
-              label: "Latest Version on GitHub",
-              click: () =>
-                shell.openExternal(
-                  "https://github.com/ReedG20/shed/releases/latest"
-                ),
+              label: "Check for Updates…",
+              click: () => updates.check(true),
             },
             { type: "separator" },
             { label: "Settings…", accelerator: "Cmd+,", click: openSettings },
@@ -497,6 +504,7 @@ app.whenReady().then(() => {
       ])
     )
   openWindow()
+  if (!testing) updates.start((version) => tell({ type: "update", version }))
   if (testing) globalThis.openSettings = openSettings
   app.on("activate", () => {
     if (!owner || owner.isDestroyed()) openWindow()
@@ -504,7 +512,12 @@ app.whenReady().then(() => {
   })
 })
 app.on("window-all-closed", () => app.quit())
-app.on("will-quit", () => {
+app.on("will-quit", (event) => {
+  if (writes.size) {
+    event.preventDefault()
+    void Promise.allSettled(writes).then(() => app.quit())
+    return
+  }
   engine.stop()
   claude.stopAll()
 })
