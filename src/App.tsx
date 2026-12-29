@@ -48,6 +48,7 @@ import {
   page as current,
   patch,
   patchSection,
+  reload,
   removeSection,
   say,
   start,
@@ -122,6 +123,7 @@ function Main() {
   const [shortcuts, showShortcuts] = useState(false)
   const [removal, setRemoval] = useState<Removal>()
   const [renaming, setRenaming] = useState<string>()
+  const [refreshing, setRefreshing] = useState(false)
   const [band, setBand] = useState(false)
   const [dropping, setDropping] = useState(false)
   const depthOfDrag = useRef(0)
@@ -539,7 +541,24 @@ function Main() {
                 ))}
               </>
             )}
-            {recent.length > 0 && <h3>Recordings</h3>}
+            {recent.length > 0 && (
+              <div className="list-head">
+                <h3>Recordings</h3>
+                <button
+                  className="list-refresh"
+                  title="Refresh recordings"
+                  aria-label="Refresh recordings"
+                  data-spinning={refreshing || undefined}
+                  disabled={refreshing}
+                  onClick={() => {
+                    setRefreshing(true)
+                    void reload().finally(() => setRefreshing(false))
+                  }}
+                >
+                  <Icon icon={RefreshIcon} size={14} />
+                </button>
+              </div>
+            )}
             {recent.map((r) => (
               <div className="study" key={r.id}>
                 <div
