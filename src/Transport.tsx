@@ -4,6 +4,7 @@ import {
   ArrowUp01Icon,
   Cursor01Icon,
   CursorRectangleSelection01Icon,
+  GuitarIcon,
   MetronomeIcon,
   MinusSignIcon,
   PauseIcon,
@@ -56,6 +57,7 @@ export function Transport({
   duration,
   transcribed,
   beats,
+  chords,
   transpose,
   onTranspose,
 }: {
@@ -64,12 +66,13 @@ export function Transport({
   duration: number
   transcribed: boolean
   beats: boolean
+  chords: boolean
   transpose: number
   onTranspose: (n: number) => void
 }) {
   const p = usePlayer()
   const toggle = (
-    key: "looping" | "metronome",
+    key: "looping" | "metronome" | "bass",
     label: string,
     icon: IconSvgElement,
     title: string,
@@ -172,6 +175,15 @@ export function Transport({
             ? "Click along with the recording’s own beat (M)"
             : "Transcribe a passage to find its beat",
           !beats
+        )}
+        {toggle(
+          "bass",
+          "Bass",
+          GuitarIcon,
+          chords
+            ? "Practise over a walking bass on the chords, muting the rest (B)"
+            : "Ask Claude for the chords, then practise over a walking bass",
+          !chords
         )}
       </span>
       <span className="spacer" />

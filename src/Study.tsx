@@ -27,6 +27,7 @@ import { Divider } from "./Divider"
 import { Icon } from "./Icon"
 import { Keyboard } from "./Keyboard"
 import { carry, notationOf } from "./lib/ask"
+import { walkingBass } from "./lib/bass"
 import { span } from "./lib/keys"
 import { writeMidi } from "./lib/midi"
 import { pretty, scoreTake } from "./lib/score"
@@ -220,6 +221,14 @@ export function Study({ recording }: { recording: Recording }) {
       transpose
     )
   }, [take, grid, transpose])
+
+  // A walking bass over the chords, for the optional bass practice mode.
+  useEffect(() => {
+    const line = walkingBass(chords, grid)
+    player.setBass(
+      transpose ? line.map((n) => ({ ...n, pitch: n.pitch + transpose })) : line
+    )
+  }, [chords, grid, transpose])
 
   // The recording can't play notes Claude wrote, so the piano takes over.
   const rewritten = take?.rewrite && section ? section.id + section.model : ""
@@ -644,6 +653,7 @@ export function Study({ recording }: { recording: Recording }) {
         },
         l: () => player.toggle("looping"),
         m: () => grid?.tracked && player.toggle("metronome"),
+        b: () => chords?.length && player.toggle("bass"),
         k: () => setStrip((v) => !v),
         "-": () => player.setRate(player.rate - 0.05),
         "=": () => player.setRate(player.rate + 0.05),
@@ -1006,6 +1016,7 @@ export function Study({ recording }: { recording: Recording }) {
             duration={recording.duration}
             transcribed={!!take}
             beats={!!grid?.tracked}
+            chords={!!chords?.length}
             transpose={transpose}
             onTranspose={(n) => {
               if (!section) return

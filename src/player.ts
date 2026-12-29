@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react"
+import type { BassNote } from "./lib/bass"
 import type { Note } from "./lib/types"
 import { settings } from "./settings"
 import { synth } from "./synth"
@@ -20,6 +21,8 @@ class Player {
   /** The start marker. Clicking sets it, and Return plays from it again. */
   start = 0
   metronome = false
+  /** A practice mode: a generated walking bass alone, so you play the rest. */
+  bass = false
   sound: Sound = "recording"
   loops = 0
   /** Last time a passage was being drilled, for the practice tracker. */
@@ -27,6 +30,7 @@ class Player {
 
   onLoop?: (rate: number) => void
   private notes: Note[] = []
+  private bassLine: BassNote[] = []
   private beats: { time: number; strong: boolean }[] = []
   private transpose = 0
   /** Where the last tick was, to notice the playhead crossing the loop end. */
@@ -73,6 +77,8 @@ class Player {
     this.rate = 1
     this.loops = 0
     this.notes = []
+    this.bassLine = []
+    this.bass = false
     this.beats = []
     if (this.sound !== "recording") this.sound = "recording"
     this.levels()
@@ -98,6 +104,15 @@ class Player {
     synth.silence()
     this.scheduled = this.time
   }
+  /** The walking bass to play in bass mode. Empty turns the mode off. */
+  setBass(line: BassNote[]) {
+    this.bassLine = line
+    if (!line.length && this.bass) this.bass = false
+    this.levels()
+    synth.silence()
+    this.scheduled = this.time
+    this.changed()
+  }
   setSound(sound: Sound) {
     this.sound = sound
     this.levels()
@@ -107,9 +122,15 @@ class Player {
     this.changed()
   }
   private levels() {
-    this.audio.volume =
-      this.sound === "piano" ? 0 : this.sound === "both" ? 0.55 : 1
-    synth.volume = this.sound === "both" ? 0.7 : 1
+    // Bass mode mutes the recording entirely — you supply the rest yourself.
+    this.audio.volume = this.bass
+      ? 0
+      : this.sound === "piano"
+        ? 0
+        : this.sound === "both"
+          ? 0.55
+          : 1
+    synth.volume = !this.bass && this.sound === "both" ? 0.7 : 1
   }
   setRate(rate: number) {
     this.rate = Math.round(Math.max(0.25, Math.min(1.5, rate)) * 100) / 100
@@ -134,9 +155,16 @@ class Player {
   get inside() {
     return !!this.loop && this.time >= this.loop[0] && this.time <= this.loop[1]
   }
-  toggle(key: "looping" | "metronome") {
+  toggle(key: "looping" | "metronome" | "bass") {
+    if (key === "bass" && !this.bass && !this.bassLine.length) return
     this[key] = !this[key]
-    if (key === "metronome" && this.metronome) void synth.load()
+    if ((key === "metronome" && this.metronome) || (key === "bass" && this.bass))
+      void synth.load()
+    if (key === "bass") {
+      this.levels()
+      synth.silence()
+      this.scheduled = this.time
+    }
     if (key === "looping" && this.looping && this.playing && !this.inside)
       if (this.loop) this.seek(this.loop[0])
     this.changed()
@@ -174,7 +202,8 @@ class Player {
     if (loop && this.looping && Math.abs(this.time - loop[1]) < 0.05)
       this.seek(loop[0])
     if (this.time >= this.duration - 0.1) this.seek(loop?.[0] ?? 0)
-    if (this.sound !== "recording" || this.metronome) await synth.load()
+    if (this.sound !== "recording" || this.metronome || this.bass)
+      await synth.load()
     synth.resume()
     this.playing = true
     this.scheduled = this.last = this.audio.currentTime
@@ -213,9 +242,10 @@ class Player {
     if (looped && now >= loop[1]) return this.wrap()
     this.last = now
     const until = Math.min(now + 0.12 * this.rate, looped ? loop[1] : Infinity)
-    if (this.sound !== "recording" || this.metronome) {
+    if (this.sound !== "recording" || this.metronome || this.bass) {
       const at = (t: number) => synth.now + (t - now) / this.rate
-      if (this.sound !== "recording")
+      // Bass mode plays only the walking bass — the transcribed notes are yours.
+      if (this.sound !== "recording" && !this.bass)
         for (const n of this.notes)
           if (n.start >= this.scheduled && n.start < until)
             synth.play(
@@ -223,6 +253,15 @@ class Player {
               n.velocity,
               at(n.start),
               (n.end - n.start) / this.rate
+            )
+      if (this.bass)
+        for (const n of this.bassLine)
+          if (n.time >= this.scheduled && n.time < until)
+            synth.play(
+              n.pitch,
+              n.velocity,
+              Math.max(synth.now, at(n.time)),
+              n.length / this.rate
             )
       if (this.metronome)
         for (const b of this.beats)
