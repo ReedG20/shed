@@ -27,7 +27,7 @@ import { Divider } from "./Divider"
 import { Icon } from "./Icon"
 import { Keyboard } from "./Keyboard"
 import { carry, notationOf } from "./lib/ask"
-import { walkingBass } from "./lib/bass"
+import { swingHats, walkingBass } from "./lib/bass"
 import { span } from "./lib/keys"
 import { writeMidi } from "./lib/midi"
 import { pretty, scoreTake } from "./lib/score"
@@ -222,11 +222,12 @@ export function Study({ recording }: { recording: Recording }) {
     )
   }, [take, grid, transpose])
 
-  // A walking bass over the chords, for the optional bass practice mode.
+  // A walking bass and swing hi-hat over the chords, for bass practice mode.
   useEffect(() => {
     const line = walkingBass(chords, grid)
     player.setBass(
-      transpose ? line.map((n) => ({ ...n, pitch: n.pitch + transpose })) : line
+      transpose ? line.map((n) => ({ ...n, pitch: n.pitch + transpose })) : line,
+      swingHats(chords, grid)
     )
   }, [chords, grid, transpose])
 

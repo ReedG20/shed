@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createRequire } from "node:module"
 import test from "node:test"
 import { carry } from "../src/lib/ask.ts"
-import { walkingBass } from "../src/lib/bass.ts"
+import { swingHats, walkingBass } from "../src/lib/bass.ts"
 import { splitHands } from "../src/lib/hands.ts"
 import { writeMidi } from "../src/lib/midi.ts"
 import { classify, dayKey, shiftDay, streak } from "../src/lib/practice.ts"
@@ -452,4 +452,26 @@ test("walks a bass over the chord changes", () => {
   assert.equal(at(4).pitch % 12, 0) // C
   // No bass without chords.
   assert.deepEqual(walkingBass(undefined, grid), [])
+})
+
+test("puts the swing hi-hat on the backbeats", () => {
+  const beats = steady(120, 17)
+  const grid = buildGrid({ ...beats, notes: [note(0, 1, 60)] }, 0, 8)
+  const chord = (start: number, end: number, symbol: string): Chord => ({
+    id: symbol + start,
+    start,
+    end,
+    symbol,
+  })
+  const hats = swingHats([chord(0, 8, "C")], grid)
+  const times = hats.map((h) => h.time)
+  // Beats 2 and 4 of each 4/4 bar, never the downbeats.
+  assert.deepEqual(times, [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5])
+  assert.ok(![0, 1, 2, 3, 4].some((t) => times.includes(t)))
+  // The "4" is the accented chick.
+  assert.deepEqual(
+    hats.filter((h) => h.accent).map((h) => h.time),
+    [1.5, 3.5, 5.5, 7.5]
+  )
+  assert.deepEqual(swingHats(undefined, grid), [])
 })

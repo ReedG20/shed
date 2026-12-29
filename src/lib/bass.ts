@@ -89,3 +89,25 @@ export function walkingBass(
   }
   return out
 }
+
+export type HatBeat = { time: number; accent: boolean }
+
+/**
+ * A swing hi-hat to go under the bass: the foot "chick" on the backbeats
+ * (2 and 4 in four), only where a chord is playing so it tracks the bass.
+ */
+export function swingHats(
+  chords: Chord[] | undefined,
+  grid: Grid | undefined
+): HatBeat[] {
+  if (!chords?.length || !grid?.tracked) return []
+  const { beats, meter, origin } = grid
+  const out: HatBeat[] = []
+  for (let i = 0; i < beats.length - 1; i++) {
+    const position = (((i - origin) % meter) + meter) % meter
+    // Odd beats of the bar are the backbeats: 2 and 4 in four, 2 in three.
+    if (position % 2 === 1 && chordAt(chords, beats[i]))
+      out.push({ time: beats[i], accent: position === meter - 1 })
+  }
+  return out
+}

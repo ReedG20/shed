@@ -181,7 +181,7 @@ export function Transport({
           "Bass",
           GuitarIcon,
           chords
-            ? "Practise over a walking bass on the chords, muting the rest (B)"
+            ? "Practise over a walking bass and hi-hat, muting the rest (B)"
             : "Ask Claude for the chords, then practise over a walking bass",
           !chords
         )}

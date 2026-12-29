@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react"
-import type { BassNote } from "./lib/bass"
+import type { BassNote, HatBeat } from "./lib/bass"
 import type { Note } from "./lib/types"
 import { settings } from "./settings"
 import { synth } from "./synth"
@@ -31,6 +31,7 @@ class Player {
   onLoop?: (rate: number) => void
   private notes: Note[] = []
   private bassLine: BassNote[] = []
+  private hats: HatBeat[] = []
   private beats: { time: number; strong: boolean }[] = []
   private transpose = 0
   /** Where the last tick was, to notice the playhead crossing the loop end. */
@@ -78,6 +79,7 @@ class Player {
     this.loops = 0
     this.notes = []
     this.bassLine = []
+    this.hats = []
     this.bass = false
     this.beats = []
     if (this.sound !== "recording") this.sound = "recording"
@@ -104,9 +106,10 @@ class Player {
     synth.silence()
     this.scheduled = this.time
   }
-  /** The walking bass to play in bass mode. Empty turns the mode off. */
-  setBass(line: BassNote[]) {
+  /** The walking bass and its hi-hat for bass mode. Empty turns it off. */
+  setBass(line: BassNote[], hats: HatBeat[] = []) {
     this.bassLine = line
+    this.hats = hats
     if (!line.length && this.bass) this.bass = false
     this.levels()
     synth.silence()
@@ -254,7 +257,7 @@ class Player {
               at(n.start),
               (n.end - n.start) / this.rate
             )
-      if (this.bass)
+      if (this.bass) {
         for (const n of this.bassLine)
           if (n.time >= this.scheduled && n.time < until)
             synth.play(
@@ -263,6 +266,10 @@ class Player {
               Math.max(synth.now, at(n.time)),
               n.length / this.rate
             )
+        for (const h of this.hats)
+          if (h.time >= this.scheduled && h.time < until)
+            synth.hat(Math.max(synth.now, at(h.time)), h.accent)
+      }
       if (this.metronome)
         for (const b of this.beats)
           if (b.time >= this.scheduled && b.time < until)
