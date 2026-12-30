@@ -1323,6 +1323,35 @@ aside > .update {
   line-height: 1.5;
 }
 
+/* ------------------------------------------------------- recordings head */
+.list-head {
+  display: flex;
+  align-items: center;
+  margin: 17px 11px 2px;
+}
+.list-head h3 {
+  flex: 1;
+  margin: 0;
+}
+.list-refresh {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin: -4px -5px -4px 0;
+  border-radius: 6px;
+  color: var(--quiet);
+}
+.list-refresh:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.list-refresh[data-spinning] {
+  animation: spin 0.8s linear infinite;
+}
+
 /* ----------------------------------------------------------------- print */
 #print {
   display: none;

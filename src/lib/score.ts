@@ -2,8 +2,9 @@ import { clusters } from "./hands.ts"
 import { detectKey, parseKey, spell, type Key } from "./theory.ts"
 import type { Chord, Exercise, Hand, Notation, Note, Take } from "./types.ts"
 
-/** Ticks per quarter note. Holds sixteenths (3) and triplets (4) exactly. */
-export const TPQ = 12
+/** Ticks per quarter note. Holds 32nds (3), sixteenths (6) and triplets (8)
+ * exactly — the finer resolution lets fast runs read as 32nds, not chords. */
+export const TPQ = 24
 
 // ---------------------------------------------------------------- the beat
 
@@ -122,12 +123,19 @@ export function toTime(beats: number[], beat: number) {
 type Event = { tick: number; end: number; notes: Note[]; grace?: Note[] }
 
 const GRIDS = [
-  { points: [0, 1], ticks: [0, 12], cost: 0 },
-  { points: [0, 0.5, 1], ticks: [0, 6, 12], cost: 0.002 },
-  { points: [0, 1 / 3, 2 / 3, 1], ticks: [0, 4, 8, 12], cost: 0.014 },
-  { points: [0, 0.25, 0.5, 0.75, 1], ticks: [0, 3, 6, 9, 12], cost: 0.018 },
+  { points: [0, 1], ticks: [0, 24], cost: 0 },
+  { points: [0, 0.5, 1], ticks: [0, 12, 24], cost: 0.002 },
+  { points: [0, 1 / 3, 2 / 3, 1], ticks: [0, 8, 16, 24], cost: 0.014 },
+  { points: [0, 0.25, 0.5, 0.75, 1], ticks: [0, 6, 12, 18, 24], cost: 0.018 },
+  // Eight to the beat, for a fast run. Costs more, so it only wins when the
+  // coarser grids would pile notes onto the same tick.
+  {
+    points: [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1],
+    ticks: [0, 3, 6, 9, 12, 15, 18, 21, 24],
+    cost: 0.03,
+  },
 ]
-const SWING = { points: [0, 0.63, 1], ticks: [0, 6, 12], cost: 0.002 }
+const SWING = { points: [0, 0.63, 1], ticks: [0, 12, 24], cost: 0.002 }
 
 export function isSwung(positions: number[]) {
   const byBeat = new Map<number, number[]>()
@@ -149,20 +157,27 @@ export function isSwung(positions: number[]) {
 /** Snap one hand to the simplest rhythm that explains when it was played. */
 function quantize(notes: Note[], grid: Grid, swing: boolean): Event[] {
   const beat = (t: number) => toBeat(grid.beats, t) - grid.origin
-  let groups = clusters(notes).map((g) => ({
+  // A tight window here so a fast run reads as separate notes, not one chord.
+  // (Hand-splitting and the chat keep the looser default.)
+  let groups = clusters(notes, 0.025).map((g) => ({
     at: beat(g[0].start),
     notes: g,
     grace: undefined as Note[] | undefined,
   }))
   // A crushed neighbour just before a longer note is an ornament, not rhythm.
+  // A chain of equally short notes is a run, so it must resolve onto a note
+  // that is clearly longer — otherwise the whole run collapses to grace notes.
   groups = groups.filter((g, i) => {
     const next = groups[i + 1]
     if (!next || g.notes.length > 1) return true
     const [note] = g.notes
+    const span = note.end - note.start
     const gap = next.notes[0].start - note.start
+    const landing = Math.max(...next.notes.map((n) => n.end - n.start))
     const crushed =
       gap < 0.09 &&
-      note.end - note.start < 0.16 &&
+      span < 0.16 &&
+      landing > 2 * span &&
       next.notes.some((n) => Math.abs(n.pitch - note.pitch) <= 2)
     if (crushed) next.grace = [...(g.grace ?? []), note]
     return !crushed
@@ -201,11 +216,11 @@ function quantize(notes: Note[], grid: Grid, swing: boolean): Event[] {
   list.forEach((e, i) => {
     const next = list[i + 1]?.tick ?? Infinity
     // Hold to the next note unless there is a rest worth writing.
-    const release = Math.ceil((e.end - 2) / 6) * 6
+    const release = Math.ceil((e.end - 4) / 12) * 12
     e.end =
-      next - release < 9 || release >= next
-        ? Math.min(next, Math.max(release, e.tick + 6))
-        : Math.max(release, e.tick + 6)
+      next - release < 18 || release >= next
+        ? Math.min(next, Math.max(release, e.tick + 12))
+        : Math.max(release, e.tick + 12)
     if (e.end > next) e.end = next
     e.notes = [...new Map(e.notes.map((n) => [n.pitch, n])).values()].sort(
       (a, b) => a.pitch - b.pitch
@@ -227,24 +242,26 @@ type Piece = {
 }
 
 const TYPES: Record<number, [string, number]> = {
-  48: ["whole", 0],
-  36: ["half", 1],
-  24: ["half", 0],
-  18: ["quarter", 1],
-  12: ["quarter", 0],
-  9: ["eighth", 1],
-  6: ["eighth", 0],
-  3: ["16th", 0],
+  96: ["whole", 0],
+  72: ["half", 1],
+  48: ["half", 0],
+  36: ["quarter", 1],
+  24: ["quarter", 0],
+  18: ["eighth", 1],
+  12: ["eighth", 0],
+  9: ["16th", 1],
+  6: ["16th", 0],
+  3: ["32nd", 0],
 }
 
 function pieces(events: Event[], total: number, meter: number): Piece[] {
   const triplets = new Set<number>()
   for (const e of events)
     for (const t of [e.tick, e.end])
-      if (t % TPQ === 4 || t % TPQ === 8) triplets.add(Math.floor(t / TPQ))
+      if (t % TPQ === 8 || t % TPQ === 16) triplets.add(Math.floor(t / TPQ))
   const settle = (t: number) => {
     const b = Math.floor(t / TPQ)
-    return triplets.has(b) ? b * TPQ + Math.round((t - b * TPQ) / 4) * 4 : t
+    return triplets.has(b) ? b * TPQ + Math.round((t - b * TPQ) / 8) * 8 : t
   }
   const spans: { from: number; to: number; event: Event | null }[] = []
   let at = 0
@@ -269,18 +286,18 @@ function pieces(events: Event[], total: number, meter: number): Piece[] {
       const pos = cursor - beatStart
       const left = Math.min(to, barEnd) - cursor
       // Keep the middle of a 4/4 bar visible.
-      const wall = meter === 4 && inBar < 24 && inBar > 0 ? 24 - inBar : left
+      const wall = meter === 4 && inBar < 48 && inBar > 0 ? 48 - inBar : left
       const room = Math.min(left, wall)
       const triplet = triplets.has(beatStart / TPQ)
       let length: number
       if (pos === 0 && room >= TPQ) {
         length = TPQ * Math.min(4, Math.floor(room / TPQ))
-        if (event && room === 18 && !triplets.has(beatStart / TPQ + 1))
-          length = 18
+        if (event && room === 36 && !triplets.has(beatStart / TPQ + 1))
+          length = 36
       } else if (triplet) length = Math.min(room, TPQ - pos)
       else if (
         event &&
-        pos === 6 &&
+        pos === 12 &&
         room >= TPQ &&
         !triplets.has(beatStart / TPQ + 1) &&
         left === TPQ
@@ -288,7 +305,7 @@ function pieces(events: Event[], total: number, meter: number): Piece[] {
         length = TPQ
       else {
         length = Math.min(room, TPQ - pos)
-        if (!event && length === 9) length = pos ? 3 : 6
+        if (!event && length === 18) length = pos ? 6 : 12
       }
       result.push({
         tick: cursor,
@@ -369,19 +386,22 @@ function writeStaff(
   // Beam what shares a beat, and pairs of plain eighths across two beats.
   const beams = new Map<Piece, string>()
   const short = (p: Piece) =>
-    !!p.notes && (p.triplet ? p.length === 4 : p.length < TPQ)
+    !!p.notes && (p.triplet ? p.length === 8 : p.length < TPQ)
   const plain = (b: number) => {
     const own = inBar.filter((p) => Math.floor((p.tick - barStart) / TPQ) === b)
     return (
       own.length === 2 &&
-      own.every((p) => p.notes && p.length === 6 && !p.triplet)
+      own.every((p) => p.notes && p.length === 12 && !p.triplet)
     )
   }
   const groupOf = (p: Piece) => {
     const b = Math.floor((p.tick - barStart) / TPQ)
     const half = b - (b % 2)
-    return barLength === 48 && plain(half) && plain(half + 1) ? half : b
+    return barLength === 96 && plain(half) && plain(half + 1) ? half : b
   }
+  // How many beams a note carries: eighth 1, sixteenth 2, 32nd 3.
+  const depth = (q?: Piece) =>
+    !q || !short(q) ? 0 : q.triplet || q.length >= 12 ? 1 : q.length < 6 ? 3 : 2
   let run: Piece[] = []
   const flush = () => {
     if (run.length > 1)
@@ -389,11 +409,13 @@ function writeStaff(
         const main =
           i === 0 ? "begin" : i === run.length - 1 ? "end" : "continue"
         let xml = `<beam number="1">${main}</beam>`
-        const sixteenth = (q?: Piece) => !!q && !q.triplet && q.length === 3
-        if (sixteenth(p)) {
-          const before = sixteenth(run[i - 1])
-          const after = sixteenth(run[i + 1])
-          const second =
+        // Secondary (16th) and tertiary (32nd) beams, each following whether
+        // its neighbours reach the same depth.
+        for (const level of [2, 3]) {
+          if (depth(p) < level) continue
+          const before = depth(run[i - 1]) >= level
+          const after = depth(run[i + 1]) >= level
+          const span =
             before && after
               ? "continue"
               : after
@@ -403,7 +425,7 @@ function writeStaff(
                   : i === 0
                     ? "forward hook"
                     : "backward hook"
-          xml += `<beam number="2">${second}</beam>`
+          xml += `<beam number="${level}">${span}</beam>`
         }
         beams.set(p, xml)
       })
@@ -440,7 +462,7 @@ function writeStaff(
         (same(inBar[i + 1]) ? "" : '<tuplet type="stop"/>')
       : ""
     const [type, dots] = p.triplet
-      ? [p.length === 8 ? "quarter" : "eighth", 0]
+      ? [p.length === 16 ? "quarter" : "eighth", 0]
       : (TYPES[p.length] ?? ["quarter", 0])
     const timing =
       `<voice>${voice}</voice><type>${type}</type>` +
@@ -597,7 +619,7 @@ export function scoreTake(
         .map((c) => ({
           tick: Math.max(
             0,
-            Math.round((toBeat(grid.beats, c.start) - grid.origin) * 2) * 6
+            Math.round((toBeat(grid.beats, c.start) - grid.origin) * 2) * 12
           ),
           symbol: c.symbol,
         }))
@@ -631,7 +653,7 @@ export function scoreExercise(
         velocity: 72,
         hand: h,
       }
-      const end = Math.max(tick + 3, snap(n.beat + n.beats))
+      const end = Math.max(tick + 6, snap(n.beat + n.beats))
       const old = events.get(tick)
       if (old) {
         old.notes.push(note)
@@ -655,7 +677,7 @@ export function scoreExercise(
       title: exercise.title,
       transpose,
       chords: (exercise.chords ?? []).map((c) => ({
-        tick: Math.round(c.beat * 2) * 6,
+        tick: Math.round(c.beat * 2) * 12,
         symbol: c.symbol,
       })),
     }
@@ -667,7 +689,7 @@ function snap(beat: number) {
   const whole = Math.floor(beat + 1e-6)
   const f = beat - whole
   let best = 0
-  for (const t of [0, 3, 4, 6, 8, 9, 12])
+  for (const t of [0, 6, 8, 12, 16, 18, 24])
     if (Math.abs(t / TPQ - f) < Math.abs(best / TPQ - f)) best = t
   return whole * TPQ + best
 }

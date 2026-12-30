@@ -12,6 +12,7 @@ import {
   scoreTake,
   toBeat,
   toTime,
+  TPQ,
 } from "../src/lib/score.ts"
 import {
   degree,
@@ -148,7 +149,7 @@ test("still makes bars without any beats", () => {
     6
   )
   assert.equal(score.grid.tracked, false)
-  checkBars(score.xml, 48)
+  checkBars(score.xml, 4 * TPQ)
 })
 
 test("writes straight eighths, a triplet and a syncopation", () => {
@@ -161,11 +162,26 @@ test("writes straight eighths, a triplet and a syncopation", () => {
     note(0, 2, 48, "L"),
   ]
   const score = scoreTake(take(notes), 0, 2)
-  checkBars(score.xml, 48)
+  checkBars(score.xml, 4 * TPQ)
   assert.equal(score.xml.match(/<tuplet type="start"/g)?.length, 1)
   assert.deepEqual(score.positions.get(notes[1].id), { bar: 1, beat: 1.5 })
   assert.deepEqual(score.positions.get(notes[5].id), { bar: 1, beat: 3.5 })
   assert.match(score.xml, /<type>whole<\/type>/)
+})
+
+test("writes a fast run as thirty-seconds, not a chord", () => {
+  // Eight notes inside the first beat — a Tatum-style run up the keyboard.
+  const run = Array.from({ length: 8 }, (_, i) =>
+    note((i * 0.5) / 8, 0.05, 72 + i)
+  )
+  const score = scoreTake(take([...run, note(0, 2, 48, "L")]), 0, 2)
+  checkBars(score.xml, 4 * TPQ)
+  // The run reads as its own separate 32nds...
+  assert.ok((score.xml.match(/<type>32nd<\/type>/g) ?? []).length >= 6)
+  // ...not stacked onto one stem as a chord.
+  assert.ok((score.xml.match(/<chord\/>/g) ?? []).length === 0)
+  const ids = run.map((n) => score.positions.get(n.id))
+  assert.equal(new Set(ids.map((p) => p && p.beat)).size, run.length)
 })
 
 test("hears swing and still writes eighths", () => {
@@ -193,7 +209,7 @@ test("keeps every bar full for messy human timing in any meter", () => {
     }).sort((a, b) => a.start - b.start)
     const score = scoreTake(take(notes, steady(130, 40, meter)), 0, 15)
     assert.equal(score.meter, meter)
-    checkBars(score.xml, meter * 12)
+    checkBars(score.xml, meter * TPQ)
     const ids = [...score.xml.matchAll(/<note id="([^"]+)"/g)].map((m) => m[1])
     assert.deepEqual(
       ids.filter((id, i) => ids.indexOf(id) !== i),
@@ -224,7 +240,7 @@ test("engraves an exercise in a new key", () => {
     2,
     parseKey("D")
   )
-  checkBars(score.xml, 48)
+  checkBars(score.xml, 4 * TPQ)
   assert.match(score.xml, /&lt;guide tones&gt;/)
   assert.match(score.xml, /<fifths>2<\/fifths>/)
 })

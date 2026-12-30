@@ -144,6 +144,33 @@ export function openSection(recording: string, section?: string) {
 // ------------------------------------------------------------- recordings
 
 export const find = (id: string) => state.recordings.find((r) => r.id === id)
+
+/** Re-read the library from disk. Returns true once it has loaded. */
+export function reload() {
+  return window.shed
+    .list()
+    .then((recordings) => {
+      put({
+        loaded: true,
+        // An answer cut off by quitting is not still running.
+        recordings: recordings.map((r) => ({
+          ...r,
+          sections: r.sections
+            .filter((s) => Object.keys(s.takes).length)
+            .map((s) => ({
+              ...s,
+              messages: s.messages.map((m) =>
+                m.role === "assistant" && !m.text && !m.error && !m.overlays
+                  ? { ...m, stopped: true }
+                  : m
+              ),
+            })),
+        })),
+      })
+      return true
+    })
+    .catch(say)
+}
 const unsaved = new Map<string, number>()
 function flush(id: string) {
   clearTimeout(unsaved.get(id))
@@ -727,29 +754,9 @@ export function start(main = true) {
     .update()
     .then((update) => update && put({ update }))
     .catch(() => {})
-  window.shed
-    .list()
-    .then((recordings) => {
-      put({
-        loaded: true,
-        // An answer cut off by quitting is not still running.
-        recordings: recordings.map((r) => ({
-          ...r,
-          sections: r.sections
-            .filter((s) => Object.keys(s.takes).length)
-            .map((s) => ({
-              ...s,
-              messages: s.messages.map((m) =>
-                m.role === "assistant" && !m.text && !m.error && !m.overlays
-                  ? { ...m, stopped: true }
-                  : m
-              ),
-            })),
-        })),
-      })
-      if (import.meta.env.DEV) resume()
-    })
-    .catch(say)
+  void reload().then((ok) => {
+    if (ok && import.meta.env.DEV) resume()
+  })
   window.shed
     .practice()
     .then((practice) => put({ practice }))
