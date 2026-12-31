@@ -1,4 +1,4 @@
-import { Chord as TonalChord } from "tonal"
+import { Chord as TonalChord, Note as TonalNote } from "tonal"
 import type { Chord, Note } from "./types.ts"
 
 const LETTERS = ["F", "C", "G", "D", "A", "E", "B"]
@@ -258,4 +258,23 @@ export function degree(pitch: number, symbol: string | undefined) {
 
 export function chordAt(chords: Chord[] | undefined, time: number) {
   return chords?.find((c) => time >= c.start - 0.03 && time < c.end - 0.03)
+}
+
+/** Pitch classes (0 = C) of a chord symbol, for building a bass line.
+ * `bass` is the slash note if any, else the root. Undefined if unparseable. */
+export function chordPitches(
+  symbol: string
+): { root: number; bass: number; tones: number[] } | undefined {
+  const plain = symbol.replace(/♯/g, "#").replace(/♭/g, "b")
+  const [base, slash] = plain.split("/")
+  const c = TonalChord.get(base.trim())
+  if (c.empty || !c.tonic) return
+  const root = TonalNote.chroma(c.tonic)
+  if (root === undefined) return
+  // tonal's chroma is relative to the chord root; rotate it back to absolute.
+  const tones = [...c.chroma]
+    .flatMap((bit, i) => (bit === "1" ? [(root + i) % 12] : []))
+    .sort((a, b) => a - b)
+  const slashPc = slash ? TonalNote.chroma(slash.trim()) : undefined
+  return { root, bass: slashPc ?? root, tones }
 }

@@ -71,7 +71,7 @@ Everything you make is in `~/Library/Application Support/Shed`.
 | ⌘↵          | Transcribe the passage                                  |
 | ← → (⇧)     | Move two seconds (half a second)                        |
 | `-` `=` `0` | Slower, faster, full speed                              |
-| L M         | Loop, click                                             |
+| L M B       | Loop, click, walking bass                               |
 | S K         | Change the sound, show the keyboard                     |
 | ↑ ↓ H ⌫ ⌘Z  | Fix the selected notes                                  |
 | ⌘1 ⌘2 ⌘3    | Across, falling, sheet                                  |

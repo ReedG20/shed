@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { createRequire } from "node:module"
 import test from "node:test"
 import { carry } from "../src/lib/ask.ts"
+import { swingHats, walkingBass } from "../src/lib/bass.ts"
 import { splitHands } from "../src/lib/hands.ts"
 import { writeMidi } from "../src/lib/midi.ts"
 import { classify, dayKey, shiftDay, streak } from "../src/lib/practice.ts"
@@ -15,6 +16,7 @@ import {
   TPQ,
 } from "../src/lib/score.ts"
 import {
+  chordPitches,
   degree,
   detectKey,
   nameChord,
@@ -24,7 +26,7 @@ import {
   transposeKey,
   transposeSymbol,
 } from "../src/lib/theory.ts"
-import type { Note, Take } from "../src/lib/types.ts"
+import type { Chord, Note, Take } from "../src/lib/types.ts"
 
 let next = 0
 const note = (
@@ -411,4 +413,65 @@ test("marks one moment, and says so when a time is outside", async () => {
     ]
   )
   assert.equal((await mark({ label: "Hit", start: 25 }, {})).isError, true)
+})
+
+test("reads chord tones, including a slash bass", () => {
+  assert.deepEqual(chordPitches("Dm7"), {
+    root: 2,
+    bass: 2,
+    tones: [0, 2, 5, 9],
+  })
+  assert.equal(chordPitches("C/E")?.bass, 4)
+  assert.equal(chordPitches("G7♭9")?.root, 7)
+  assert.equal(chordPitches("(unparseable)"), undefined)
+})
+
+test("walks a bass over the chord changes", () => {
+  const beats = steady(120, 17)
+  const grid = buildGrid({ ...beats, notes: [note(0, 1, 60)] }, 0, 8)
+  const chord = (start: number, end: number, symbol: string): Chord => ({
+    id: symbol + start,
+    start,
+    end,
+    symbol,
+  })
+  const chords = [
+    chord(0, 2, "Dm7"),
+    chord(2, 4, "G7"),
+    chord(4, 8, "Cmaj7"),
+  ]
+  const line = walkingBass(chords, grid)
+  // A note on every beat the chords cover, in the bass register.
+  assert.ok(line.length >= 7)
+  assert.ok(line.every((n) => n.pitch >= 31 && n.pitch <= 50))
+  assert.ok(line.every((n) => beats.beats.includes(n.time)))
+  // Each chord lands on its root (or slash note) as it arrives.
+  const at = (t: number) => line.find((n) => Math.abs(n.time - t) < 1e-6)!
+  assert.equal(at(0).pitch % 12, 2) // D
+  assert.equal(at(2).pitch % 12, 7) // G
+  assert.equal(at(4).pitch % 12, 0) // C
+  // No bass without chords.
+  assert.deepEqual(walkingBass(undefined, grid), [])
+})
+
+test("puts the swing hi-hat on the backbeats", () => {
+  const beats = steady(120, 17)
+  const grid = buildGrid({ ...beats, notes: [note(0, 1, 60)] }, 0, 8)
+  const chord = (start: number, end: number, symbol: string): Chord => ({
+    id: symbol + start,
+    start,
+    end,
+    symbol,
+  })
+  const hats = swingHats([chord(0, 8, "C")], grid)
+  const times = hats.map((h) => h.time)
+  // Beats 2 and 4 of each 4/4 bar, never the downbeats.
+  assert.deepEqual(times, [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5])
+  assert.ok(![0, 1, 2, 3, 4].some((t) => times.includes(t)))
+  // The "4" is the accented chick.
+  assert.deepEqual(
+    hats.filter((h) => h.accent).map((h) => h.time),
+    [1.5, 3.5, 5.5, 7.5]
+  )
+  assert.deepEqual(swingHats(undefined, grid), [])
 })

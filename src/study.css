@@ -922,6 +922,11 @@ progress::-webkit-progress-value {
   color: light-dark(#0863be, #7abdff);
   background: light-dark(#0863be14, #7abdff1f);
 }
+@container dock (width < 925px) {
+  .transport:has(.sound) .tools-choice span {
+    display: none;
+  }
+}
 @container dock (width < 830px) {
   .toggle span,
   .tools-choice span {
@@ -931,7 +936,7 @@ progress::-webkit-progress-value {
     padding: 0 7px;
   }
 }
-@container dock (width < 535px) {
+@container dock (width < 585px) {
   .toggle {
     padding: 0 4px;
   }
@@ -946,7 +951,7 @@ progress::-webkit-progress-value {
     padding: 0 7px;
   }
 }
-@container dock (width < 690px) {
+@container dock (width < 720px) {
   .clock small,
   .toggle.sound b {
     display: none;
@@ -956,6 +961,17 @@ progress::-webkit-progress-value {
   }
   .transport {
     gap: 2px;
+  }
+}
+@container dock (width < 525px) {
+  .clock {
+    margin: 0 2px 0 4px;
+  }
+  .stepper button {
+    min-width: 21px;
+  }
+  .stepper .value {
+    min-width: 36px;
   }
 }
 .wave {

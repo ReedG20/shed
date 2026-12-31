@@ -90,6 +90,29 @@ class Synth {
     oscillator.start(at)
     oscillator.stop(at + 0.05)
   }
+  private noise?: AudioBuffer
+  /** A short closed hi-hat: bright noise with a quick decay. */
+  hat(at: number, accent: boolean) {
+    const { context, output } = this
+    if (!context || !output) return
+    if (!this.noise) {
+      this.noise = context.createBuffer(1, context.sampleRate * 0.2, context.sampleRate)
+      const data = this.noise.getChannelData(0)
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+    }
+    const source = context.createBufferSource()
+    source.buffer = this.noise
+    const highpass = context.createBiquadFilter()
+    highpass.type = "highpass"
+    highpass.frequency.value = 7500
+    const gain = context.createGain()
+    const level = accent ? 0.11 : 0.07
+    gain.gain.setValueAtTime(level, at)
+    gain.gain.exponentialRampToValueAtTime(0.0004, at + 0.05)
+    source.connect(highpass).connect(gain).connect(output)
+    source.start(at)
+    source.stop(at + 0.12)
+  }
   silence() {
     if (!this.context) return
     const now = this.context.currentTime

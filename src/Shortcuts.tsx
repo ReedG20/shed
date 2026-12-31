@@ -16,6 +16,7 @@ const groups: [string, [string, string[]][]][] = [
       ["Slower, faster, full speed", ["−", "=", "0"]],
       ["Loop", ["L"]],
       ["Click", ["M"]],
+      ["Walking bass", ["B"]],
       ["Change the sound", ["S"]],
     ],
   ],
